@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gespreksopname</title>
+<meta name="theme-color" content="#1b4d6b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand">🎙 Gespreksopname</a>
+  <button id="btnSettings" class="link" aria-label="Instellingen">Instellingen</button>
+</header>
+<main id="view" aria-live="polite"></main>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h3>Instellingen</h3>
+    <label class="field">Opdracht die voor de transcripttekst wordt gezet bij "Kopieer voor samenvatting"
+      <textarea id="setPrompt" rows="12"></textarea></label>
+    <p id="setUsage" class="muted small"></p>
+    <div class="row">
+      <button id="setReset" class="btn ghost" type="button">Standaardtekst terugzetten</button>
+      <button id="setSave" class="btn" value="ok">Opslaan</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="vendor/docx.umd.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
