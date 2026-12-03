@@ -1,7 +1,7 @@
 // Service worker: app offline beschikbaar maken + "cross-origin isolation" aanzetten.
 // Dat laatste (COOP/COEP-headers) laat het rekenmodel meerdere processorkernen gebruiken,
 // wat GitHub Pages zelf niet kan instellen.
-const CACHE = 'gespreksopname-v2';
+const CACHE = 'gespreksopname-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/app.js', 'js/store.js', 'js/recorder.js', 'js/export.js', 'js/transcriber.js', 'js/transcribe-worker.js'];
 
