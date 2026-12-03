@@ -1,22 +1,33 @@
 import * as store from './store.js';
 import { Recorder, pickMime } from './recorder.js';
-import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs } from './transcriber.js';
-import { DEFAULT_PROMPT, fmtTime, fmtDate, fmtDur, fileBase, transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt } from './export.js';
+import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs } from './transcriber.js';
+import {
+  TYPES, typeOf, DEFAULT_PROMPTS, LEGACY_PROMPT, fmtTime, fmtDate, fmtDur, clockTime, fileBase, speakerName,
+  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt,
+} from './export.js';
 
 const $view = document.getElementById('view');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
 const mb = (b) => `${Math.round(b / 1048576)} MB`;
+const DAY = 864e5;
 const pref = {
   get(k, d) { try { return localStorage.getItem('go_' + k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('go_' + k, v); } catch { /* niets */ } },
 };
+const promptFor = (type) => pref.get('prompt_' + type, DEFAULT_PROMPTS[type]);
+const retentionDays = () => Number(pref.get('retention', '0')) || 0;
 
 let rec = null; // lopende opname {recorder, meeting, ui}
-let job = null; // lopende transcriptie {id, meeting, tr, state, text, pct, ui}
+let job = null; // lopende transcriptie {id, meeting, state, text, pct, ui}
+let queue = []; // id's die nog uitgeschreven moeten worden
 let hasGpu = false;
 let cleanup = null;
 let detailUi = null; // scherm van het geopende gesprek, voor live voortgang
+let listUi = null; // lijstscherm, voor live status
+const tr = new Transcriber(); // één exemplaar: model blijft geladen voor de hele wachtrij
+
+const isBusy = (id) => (job?.id === id && ['loading', 'running'].includes(job.state)) || queue.includes(id);
 
 // ---------- routing ----------
 async function route() {
@@ -35,67 +46,172 @@ function toast(msg, ms = 3500) {
   document.body.append(t); setTimeout(() => t.remove(), ms);
 }
 
+function newMeeting(title, mime, type) {
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(), type, title: title || `${TYPES[type].label} gesprek ${clockTime(now)}`,
+    createdAt: now, addedAt: now, status: 'opgenomen', durationMs: 0, mime, transcript: null,
+    employee: pref.get('name', '') || undefined,
+  };
+}
+
+const typeChip = (m) => `<span class="chip t-${typeOf(m)}">${TYPES[typeOf(m)].label}</span>`;
+
+function expiryText(m) {
+  const days = retentionDays();
+  if (!days || m.keep) return '';
+  const left = Math.ceil(((m.addedAt || m.createdAt) + days * DAY - Date.now()) / DAY);
+  return left <= 3 ? `Wordt over ${Math.max(left, 0)} dag${left === 1 ? '' : 'en'} verwijderd` : '';
+}
+
+// ---------- automatisch opruimen ----------
+async function autoCleanup() {
+  const days = retentionDays();
+  if (!days) return;
+  let n = 0;
+  for (const m of await store.listMeetings()) {
+    if (m.keep || m.status === 'recording' || isBusy(m.id) || rec?.meeting.id === m.id) continue;
+    if (Date.now() - (m.addedAt || m.createdAt) > days * DAY) { await store.deleteMeeting(m.id); n++; }
+  }
+  if (n) toast(`${n} gesprek${n === 1 ? '' : 'ken'} automatisch verwijderd (bewaartermijn ${days} dagen).`, 6000);
+}
+
 // ---------- lijst ----------
 async function viewList() {
-  const [list, use] = await Promise.all([store.listMeetings(), store.usage()]);
+  await autoCleanup();
+  const filter = pref.get('filter', 'alle');
+  const showHint = !retentionDays() && !pref.get('retHintSeen', '');
   $view.innerHTML = `
     <section class="hero">
       <a class="btn big rec" href="#/opnemen">● Nieuw gesprek opnemen</a>
-      <label class="btn ghost">Audiobestand importeren<input id="imp" type="file" accept="audio/*,video/mp4,video/webm" hidden></label>
+      <label class="btn ghost">Audiobestanden importeren<input id="imp" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.flac,.aac" multiple hidden></label>
     </section>
-    <h2>Gesprekken</h2>
-    ${list.length ? '' : '<p class="muted">Nog geen gesprekken. Start een opname of importeer een audiobestand.</p>'}
-    <ul class="list">${list.map((m) => `
+    ${showHint ? `<div class="hint">Tip: stel onder <button class="link" id="hintSet">Instellingen</button> een bewaartermijn in, dan ruimt de app oude gesprekken zelf op. <button class="link" id="hintX">Sluiten</button></div>` : ''}
+    <div class="toolbar">
+      <div class="chips" role="group" aria-label="Filter op soort">
+        ${[['alle', 'Alle'], ...Object.entries(TYPES).map(([k, v]) => [k, v.label])].map(([k, l]) => `<button class="fchip ${filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
+      </div>
+      <input id="search" type="search" placeholder="Zoeken op titel…" autocomplete="off">
+    </div>
+    <div id="queueBar"></div>
+    <ul class="list" id="list"></ul>
+    <p class="muted small" id="usage"></p>`;
+
+  $('#imp').addEventListener('change', (e) => importFiles([...e.target.files]));
+  $('#hintSet')?.addEventListener('click', openSettings);
+  $('#hintX')?.addEventListener('click', () => { pref.set('retHintSeen', '1'); $('.hint').remove(); });
+  $view.querySelectorAll('.fchip').forEach((b) => b.addEventListener('click', () => {
+    pref.set('filter', b.dataset.f);
+    $view.querySelectorAll('.fchip').forEach((x) => x.classList.toggle('on', x === b));
+    renderList();
+  }));
+  $('#search').addEventListener('input', renderList);
+
+  let all = await store.listMeetings();
+  async function renderList(reload) {
+    if (reload === true) all = await store.listMeetings();
+    const f = pref.get('filter', 'alle');
+    const q = ($('#search')?.value || '').trim().toLowerCase();
+    const list = all.filter((m) => (f === 'alle' || typeOf(m) === f) && (!q || (m.title || '').toLowerCase().includes(q)));
+    const host = $('#list'); if (!host) return;
+    host.innerHTML = list.length ? list.map((m) => `
       <li><a href="#/gesprek/${encodeURIComponent(m.id)}">
         <strong>${esc(m.title)}</strong>
         <span class="muted">${fmtDate(m.createdAt)} · ${m.durationMs ? fmtDur(m.durationMs) : 'duur onbekend'}</span>
-        <span class="badge ${badgeClass(m)}">${badgeText(m)}</span>
-      </a></li>`).join('')}</ul>
-    <p class="muted small">${use ? `Opslag op dit apparaat: ${mb(use.used)} in gebruik. ` : ''}Alles blijft op dit apparaat; er wordt niets verstuurd.</p>`;
+        <span class="badges">${typeChip(m)}<span class="badge ${badgeClass(m)}">${badgeText(m)}</span>${expiryText(m) ? `<span class="badge warn">${expiryText(m)}</span>` : ''}${m.keep ? '<span class="badge">Bewaard</span>' : ''}</span>
+      </a></li>`).join('') : `<p class="muted">${all.length ? 'Geen gesprekken gevonden met dit filter.' : 'Nog geen gesprekken. Start een opname of importeer audiobestanden.'}</p>`;
 
-  $('#imp').addEventListener('change', async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    const m = newMeeting(f.name.replace(/\.[^.]+$/, ''), f.type || 'audio/mpeg');
-    m.status = 'opgenomen'; m.imported = true; m.consentAt = null;
-    await store.putMeeting(m); await store.addChunk(m.id, f);
-    location.hash = `#/gesprek/${encodeURIComponent(m.id)}`;
-  });
+    const todo = all.filter((m) => !m.transcript?.done && m.status !== 'recording' && !isBusy(m.id));
+    const running = job && ['loading', 'running'].includes(job.state);
+    $('#queueBar').innerHTML = running || queue.length
+      ? `<div class="hint">Bezig met uitschrijven${queue.length ? `, nog ${queue.length} in de wachtrij` : ''}. Laat de app open staan. <button class="link" id="qStop">Pauzeren</button></div>`
+      : todo.length ? `<button class="btn" id="qAll">Alles uitschrijven (${todo.length})</button>` : '';
+    $('#qAll')?.addEventListener('click', () => enqueue(todo.map((m) => m.id)));
+    $('#qStop')?.addEventListener('click', pauseQueue);
+  }
+  await renderList();
+  const use = await store.usage();
+  $('#usage').textContent = `${use ? `Opslag op dit apparaat: ${mb(use.used)} in gebruik. ` : ''}Alles blijft op dit apparaat; er wordt niets verstuurd.`;
+
+  let pending = 0;
+  listUi = { refresh: () => { clearTimeout(pending); pending = setTimeout(() => renderList(true), 300); } };
+  cleanup = () => { listUi = null; };
 }
 
 function badgeText(m) {
-  if (job?.id === m.id && ['loading', 'running'].includes(job.state)) return 'Bezig met uitschrijven…';
-  if (m.status === 'onderbroken') return 'Opname onderbroken';
+  if (job?.id === m.id && job.state === 'loading') return 'Model laden…';
+  if (job?.id === m.id && job.state === 'running') return `Bezig… ${Math.round(job.pct)}%`;
+  if (queue.includes(m.id)) return 'In wachtrij';
+  if (m.status === 'onderbroken' && !m.transcript?.done) return 'Opname onderbroken';
   if (m.transcript?.done) return 'Uitgeschreven';
+  if (m.lastError) return 'Mislukt';
   if (m.transcript?.paragraphs?.length) return 'Deels uitgeschreven';
   return 'Nog niet uitgeschreven';
 }
-const badgeClass = (m) => (m.transcript?.done ? 'ok' : job?.id === m.id ? 'busy' : m.status === 'onderbroken' ? 'warn' : '');
+const badgeClass = (m) => (isBusy(m.id) ? 'busy' : m.transcript?.done ? 'ok' : m.lastError || m.status === 'onderbroken' ? 'warn' : '');
 
-function newMeeting(title, mime) {
-  const now = Date.now();
-  return {
-    id: crypto.randomUUID(), title: title || `Gesprek ${fmtDate(now)}`, createdAt: now,
-    status: 'opgenomen', durationMs: 0, mime, transcript: null,
-  };
+// ---------- importeren (één of meerdere bestanden) ----------
+const UNSUPPORTED = /\.(wma|amr)$/i;
+async function importFiles(files) {
+  if (!files.length) return;
+  const bad = files.filter((f) => UNSUPPORTED.test(f.name));
+  files = files.filter((f) => !UNSUPPORTED.test(f.name));
+  if (bad.length) toast(`${bad.map((f) => f.name).join(', ')}: dit formaat kan de browser niet lezen. Zet het eerst om naar mp3 of wav.`, 8000);
+  if (!files.length) return;
+
+  const dlg = $('#importDlg');
+  const lastType = pref.get('type', 'algemeen');
+  $('#impCount').textContent = files.length === 1 ? `1 bestand: ${files[0].name}` : `${files.length} bestanden`;
+  $('#impTypes').innerHTML = Object.entries(TYPES).map(([k, v]) => `<label class="seg"><input type="radio" name="impType" value="${k}" ${k === lastType ? 'checked' : ''}><span>${v.label}</span></label>`).join('');
+  $('#impNow').checked = pref.get('impNow', '1') === '1';
+  dlg.returnValue = '';
+  dlg.showModal();
+  const ok = await new Promise((res) => { dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }); });
+  if (!ok) return;
+
+  const type = $('input[name=impType]:checked').value;
+  const now = $('#impNow').checked;
+  pref.set('type', type); pref.set('impNow', now ? '1' : '0');
+  const ids = [];
+  for (const f of files) {
+    const m = newMeeting(f.name.replace(/\.[^.]+$/, ''), f.type || 'audio/mpeg', type);
+    if (f.lastModified) m.createdAt = f.lastModified; // datum van het gesprek, niet van importeren
+    m.imported = true;
+    await store.putMeeting(m); await store.addChunk(m.id, f);
+    ids.push(m.id);
+  }
+  store.requestPersistence();
+  toast(`${ids.length} gesprek${ids.length === 1 ? '' : 'ken'} toegevoegd${now ? ' en in de wachtrij gezet' : ''}.`);
+  if (now) enqueue(ids);
+  if (ids.length === 1 && !now) location.hash = `#/gesprek/${encodeURIComponent(ids[0])}`;
+  else route();
 }
 
 // ---------- opnemen ----------
 function viewRecord() {
   if (rec) return renderRecording();
   const supported = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  let type = pref.get('type', 'algemeen');
   $view.innerHTML = `
     <h2>Nieuw gesprek</h2>
     ${supported ? '' : '<p class="error">Deze browser kan niet opnemen. Gebruik Chrome, Edge of Safari (iOS 14.5+).</p>'}
-    <label class="field">Klant of onderwerp (optioneel)
-      <input id="title" type="text" placeholder="bijv. Familie de Vries – oriëntatie" autocomplete="off"></label>
-    <label class="check"><input id="consent" type="checkbox"> De klant heeft toestemming gegeven voor de opname.</label>
+    <div class="segs" role="radiogroup" aria-label="Soort gesprek">
+      ${Object.entries(TYPES).map(([k, v]) => `<label class="seg"><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}><span>${v.label}</span></label>`).join('')}
+    </div>
+    <p id="typeHint" class="hint small"></p>
+    <label class="field">Titel (optioneel)
+      <input id="title" type="text" placeholder="bijv. TEM Expertise Dekra en herstelafspraak" autocomplete="off"></label>
+    <label class="check"><input id="consent" type="checkbox"> De gesprekspartner weet van de opname en heeft toestemming gegeven.</label>
     <button id="start" class="btn big rec" disabled>● Opname starten</button>
-    <p class="muted small">Tip: leg de telefoon of laptop met de microfoon naar de tafel gericht, midden tussen de sprekers. Laat het scherm aan staan tijdens de opname.</p>`;
+    <p class="muted small">Leg de telefoon of laptop met de microfoon naar de tafel gericht, midden tussen de sprekers. Laat het scherm aan staan tijdens de opname.</p>`;
+  const setHint = () => { $('#typeHint').textContent = `💡 ${TYPES[type].hint}`; };
+  setHint();
+  $view.querySelectorAll('input[name=type]').forEach((r) => r.addEventListener('change', () => { type = r.value; pref.set('type', type); setHint(); }));
   const consent = $('#consent'), start = $('#start');
   consent.addEventListener('change', () => { start.disabled = !consent.checked || !supported; });
   start.addEventListener('click', async () => {
     start.disabled = true;
-    const m = newMeeting($('#title').value.trim(), pickMime());
+    const m = newMeeting($('#title').value.trim(), pickMime(), type);
     m.status = 'recording'; m.consentAt = Date.now();
     const recorder = new Recorder({
       onTick: (ms) => rec?.ui?.tick(ms),
@@ -119,10 +235,12 @@ function renderRecording() {
   const { recorder, meeting } = rec;
   $view.innerHTML = `
     <h2>${esc(meeting.title)}</h2>
-    <div class="recbox"><div class="dot ${recorder.state === 'paused' ? 'paused' : ''}" id="dot"></div>
+    <p>${typeChip(meeting)}</p>
+    <div class="recbox"><div class="dot ${recorder.state === 'paused' ? 'paused' : ''}"></div>
       <div id="timer" class="timer">${fmtTime(recorder.elapsedMs / 1000)}</div>
       <div class="meter"><i id="lvl"></i></div>
-      <p id="state" class="muted">${recorder.state === 'paused' ? 'Gepauzeerd' : 'Neemt op…'}</p></div>
+      <p class="muted">${recorder.state === 'paused' ? 'Gepauzeerd' : 'Neemt op…'}</p>
+      <p class="hint small">💡 ${esc(TYPES[typeOf(meeting)].hint)}</p></div>
     <div class="row">
       <button id="pause" class="btn">${recorder.state === 'paused' ? 'Hervatten' : 'Pauze'}</button>
       <button id="stop" class="btn big">■ Stoppen en bewaren</button>
@@ -147,28 +265,42 @@ function renderRecording() {
   cleanup = () => { if (rec) rec.ui = null; };
 }
 
-window.addEventListener('beforeunload', (e) => { if (rec || job?.state === 'running') { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (rec || job?.state === 'running' || job?.state === 'loading' || queue.length) { e.preventDefault(); e.returnValue = ''; } });
 
 // ---------- detail ----------
+const toLocalInput = (t) => { const d = new Date(t - new Date(t).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+
 async function viewDetail(id) {
   const m = job?.id === id ? job.meeting : await store.getMeeting(id);
   if (!m) { $view.innerHTML = '<p>Gesprek niet gevonden.</p><a class="btn" href="#/">Terug</a>'; return; }
   const audio = await store.getAudio(id, m.mime);
   const url = URL.createObjectURL(audio);
-  const paras = m.transcript?.paragraphs || [];
+  const save = () => store.putMeeting(m);
 
   $view.innerHTML = `
     <a href="#/" class="back">← Alle gesprekken</a>
     <input id="title" class="titleinput" value="${esc(m.title)}" aria-label="Titel">
-    <p class="muted">${fmtDate(m.createdAt)} · ${m.durationMs ? fmtDur(m.durationMs) : 'duur onbekend'}${m.status === 'onderbroken' ? ' · <b>opname onderbroken, audio tot dat moment is bewaard</b>' : ''}</p>
+    <div class="metarow">
+      <label>Soort <select id="type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${typeOf(m) === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+      <label>Datum gesprek <input id="date" type="datetime-local" value="${toLocalInput(m.createdAt)}"></label>
+      <label class="check inline"><input id="keep" type="checkbox" ${m.keep ? 'checked' : ''}> Niet automatisch verwijderen</label>
+    </div>
+    <p class="muted small" id="meta"></p>
     <audio id="player" controls preload="metadata" src="${url}"></audio>
     <section class="panel" id="tpanel"></section>
-    <section id="transcript">${paras.map(paraHtml).join('')}</section>
+    <section id="transcript"></section>
     <section class="actions" id="actions"></section>`;
 
+  const renderMeta = () => { $('#meta').innerHTML = `${m.durationMs ? fmtDur(m.durationMs) : 'duur onbekend'}${m.employee ? ` · ${esc(m.employee)}` : ''}${expiryText(m) ? ` · <b>${expiryText(m)}</b>` : ''}${m.status === 'onderbroken' ? ' · <b>opname onderbroken, audio tot dat moment is bewaard</b>' : ''}`; };
+  renderMeta();
   fixSeekable($('#player'));
-  $('#title').addEventListener('change', async (e) => { m.title = e.target.value.trim() || m.title; await store.putMeeting(m); });
+  $('#title').addEventListener('change', (e) => { m.title = e.target.value.trim() || m.title; save(); });
+  $('#type').addEventListener('change', (e) => { m.type = e.target.value; save(); renderActions(m, audio); });
+  $('#date').addEventListener('change', (e) => { const t = new Date(e.target.value).getTime(); if (t) { m.createdAt = t; save(); } });
+  $('#keep').addEventListener('change', (e) => { m.keep = e.target.checked; save(); });
 
+  const renderTranscript = () => { $('#transcript').innerHTML = (m.transcript?.paragraphs || []).map((p, i) => paraHtml(m, p, i)).join(''); };
+  renderTranscript();
   $('#transcript').addEventListener('click', (e) => {
     const b = e.target.closest('.ts'); if (!b) return;
     const p = $('#player'); p.currentTime = Number(b.dataset.t); p.play().catch(() => {});
@@ -177,29 +309,28 @@ async function viewDetail(id) {
   $('#transcript').addEventListener('input', (e) => {
     const el = e.target.closest('.txt'); if (!el) return;
     m.transcript.paragraphs[Number(el.dataset.i)].text = el.innerText.trim();
-    clearTimeout(t); t = setTimeout(() => store.putMeeting(m), 600);
+    clearTimeout(t); t = setTimeout(save, 600);
   });
 
-  renderPanel(m, audio);
+  renderPanel(m);
   renderActions(m, audio);
 
   const ui = {
-    status: () => renderPanel(m, audio),
-    append: (newParas, from) => {
+    status: () => renderPanel(m),
+    append: (from) => {
       const host = $('#transcript'); if (!host) return;
-      // Alinea's kunnen aan het einde nog groeien; hertekenen vanaf de laatste bekende.
-      const all = m.transcript.paragraphs;
       host.querySelectorAll('.para').forEach((el, i) => { if (i >= from) el.remove(); });
-      host.insertAdjacentHTML('beforeend', all.slice(from).map((p, k) => paraHtml(p, from + k)).join(''));
+      host.insertAdjacentHTML('beforeend', m.transcript.paragraphs.slice(from).map((p, k) => paraHtml(m, p, from + k)).join(''));
     },
-    done: () => { renderPanel(m, audio); renderActions(m, audio); },
+    rebuild: renderTranscript,
+    done: () => { renderPanel(m); renderActions(m, audio); renderTranscript(); renderMeta(); },
   };
-  detailUi = ui;
+  detailUi = { id, ui, m };
   if (job?.id === id) job.ui = ui;
   cleanup = () => { URL.revokeObjectURL(url); detailUi = null; if (job) job.ui = null; };
 }
 
-const paraHtml = (p, i) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div class="txt" contenteditable="true" spellcheck="false" data-i="${i ?? ''}">${esc(p.text)}</div></div>`;
+const paraHtml = (m, p, i) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${esc(p.text)}</div></div></div>`;
 
 // De inhoud van MediaRecorder-webm heeft geen duur; dit trucje maakt springen naar tijdstempels mogelijk.
 function fixSeekable(a) {
@@ -211,40 +342,59 @@ function fixSeekable(a) {
   });
 }
 
-function renderPanel(m, audio) {
+function renderPanel(m) {
   const host = $('#tpanel'); if (!host) return;
   const busy = job?.id === m.id && ['loading', 'running'].includes(job.state);
-  const tr = m.transcript;
+  const trs = m.transcript;
   if (busy) {
     host.innerHTML = `<h3>Uitschrijven</h3><p>${esc(job.text)}</p><div class="bar"><i style="width:${job.pct}%"></i></div>
       <button id="pausejob" class="btn">Pauzeren</button>
-      <p class="muted small">Laat dit scherm open en het apparaat aan staan tot het klaar is. Je kunt intussen de tekst die al klaar is nalezen.</p>`;
-    $('#pausejob').addEventListener('click', () => job.tr.cancel());
+      <p class="muted small">Laat de app open en het apparaat aan staan tot het klaar is${queue.length ? `; daarna volgen nog ${queue.length} gesprek(ken) uit de wachtrij` : ''}.</p>`;
+    $('#pausejob').addEventListener('click', pauseQueue);
     return;
   }
-  if (tr?.done) {
-    host.innerHTML = `<h3>Uitgeschreven</h3><p class="muted small">Model: ${esc(tr.modelLabel || '')}. Klik op een tijdstempel om naar die plek in de opname te springen. Tekst is te corrigeren door erop te klikken.</p>
-      <button id="again" class="btn ghost small">Opnieuw uitschrijven…</button>`;
-    $('#again').addEventListener('click', () => { if (confirm('Opnieuw uitschrijven? Je correcties in de tekst gaan verloren.')) { m.transcript = null; store.putMeeting(m).then(() => viewDetail(m.id)); } });
+  if (queue.includes(m.id)) {
+    host.innerHTML = `<h3>In de wachtrij</h3><p class="muted">Dit gesprek wordt uitgeschreven zodra de gesprekken ervoor klaar zijn.</p>`;
     return;
   }
-  const partial = tr?.paragraphs?.length;
-  host.innerHTML = `<h3>${partial ? 'Uitschrijven hervatten' : 'Uitschrijven'}</h3>
-    ${job?.id === m.id && job.state === 'error' ? `<p class="error">${esc(job.text)}</p>` : ''}
+  if (trs?.done) {
+    host.innerHTML = `<h3>Uitgeschreven</h3><p class="muted small">Model: ${esc(trs.modelLabel || '')}${trs.split ? ' · sprekers gescheiden via stereokanalen' : m.channelInfo === 'mono' ? ' · mono-opname, sprekers niet te scheiden' : ''}. Klik op een tijdstempel om naar die plek te springen; klik in de tekst om te corrigeren.</p>
+      <div class="row">${trs.split ? '<button id="swap" class="btn ghost small">Wissel sprekers</button>' : ''}<button id="again" class="btn ghost small">Opnieuw uitschrijven…</button></div>`;
+    $('#swap')?.addEventListener('click', async () => {
+      m.speakerNames = [...(m.speakerNames || ['Medewerker', 'Gesprekspartner'])].reverse();
+      await store.putMeeting(m); detailUi?.ui.rebuild();
+    });
+    $('#again').addEventListener('click', async () => {
+      if (!confirm('Opnieuw uitschrijven? Je correcties in de tekst gaan verloren.')) return;
+      m.transcript = null; await store.putMeeting(m); viewDetail(m.id);
+    });
+    return;
+  }
+  const partial = trs?.paragraphs?.length || trs?.segments?.length;
+  const err = m.lastError ? `<p class="error">${esc(m.lastError)}</p>` : '';
+  host.innerHTML = `<h3>${partial ? 'Uitschrijven hervatten' : 'Uitschrijven'}</h3>${err}
     <label class="field">Model
       <select id="model"><option value="auto">Automatisch (${hasGpu ? 'nauwkeurigste' : 'standaard'})</option>
       ${Object.entries(MODELS).filter(([, v]) => hasGpu || !v.gpuOnly).map(([k, v]) => `<option value="${k}" ${pref.get('model', 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
-    <button id="go" class="btn big">${partial ? `Hervatten vanaf ${fmtTime(tr.doneUntil || 0)}` : 'Uitschrijven starten'}</button>
+    ${partial ? '' : `<label class="check"><input id="split" type="checkbox" ${pref.get('split', '1') === '1' ? 'checked' : ''}> Sprekers scheiden als de opname stereo is (elke spreker op een eigen kanaal, zoals bij veel telefooncentrales)</label>`}
+    ${m.channelInfo === 'mono' && !partial ? '<p class="muted small">Eerder vastgesteld: deze opname is mono, dus sprekers scheiden kan hier niet.</p>' : ''}
+    <button id="go" class="btn big">${partial ? 'Hervatten' : 'Uitschrijven starten'}</button>
     <p class="muted small">De eerste keer wordt het spraakmodel gedownload (daarna offline). Fries wordt als Nederlands uitgeschreven. ${hasGpu ? '' : 'Deze browser heeft geen WebGPU: uitschrijven gaat dan trager; gebruik bij voorkeur Chrome of Edge op de laptop.'}</p>`;
-  $('#go').addEventListener('click', () => startJob(m, audio, $('#model').value));
+  $('#go').addEventListener('click', () => {
+    pref.set('model', $('#model').value);
+    if ($('#split')) pref.set('split', $('#split').checked ? '1' : '0');
+    enqueue([m.id]);
+  });
 }
 
 function renderActions(m, audio) {
   const host = $('#actions'); if (!host) return;
   const has = m.transcript?.paragraphs?.length > 0;
+  const label = TYPES[typeOf(m)].label.toLowerCase();
   host.innerHTML = `
     ${has ? `<h3>Gebruik de tekst</h3>
-      <button id="cSum" class="btn big">Kopieer voor samenvatting (Claude / Copilot)</button>
+      <button id="cSum" class="btn big">Kopieer voor samenvatting (${label})</button>
+      <p class="muted small">Zet de opdracht voor soort "${TYPES[typeOf(m)].label}" plus het transcript op het klembord. Plak het in Claude of Copilot.</p>
       <div class="row">
         <button id="cTxt" class="btn">Kopieer transcript</button>
         <button id="docx" class="btn">Word (.docx)</button>
@@ -255,95 +405,180 @@ function renderActions(m, audio) {
       ${navigator.canShare ? '<button id="share" class="btn">Delen…</button>' : ''}
       <button id="del" class="btn danger">Verwijderen</button>
     </div>`;
-  const base = fileBase(m);
+  const base = () => fileBase(m); // titel/datum kunnen intussen gewijzigd zijn
   if (has) {
-    $('#cSum').addEventListener('click', async () => toast((await copyText(summaryText(m, pref.get('prompt', DEFAULT_PROMPT)))) ? 'Gekopieerd. Plak het nu in Claude of Copilot.' : 'Kopiëren mislukt'));
+    $('#cSum').addEventListener('click', async () => toast((await copyText(summaryText(m, promptFor(typeOf(m))))) ? 'Gekopieerd. Plak het nu in Claude of Copilot.' : 'Kopiëren mislukt'));
     $('#cTxt').addEventListener('click', async () => toast((await copyText(transcriptText(m))) ? 'Transcript gekopieerd' : 'Kopiëren mislukt'));
-    $('#docx').addEventListener('click', async () => downloadBlob(await exportDocx(m), `${base}.docx`));
-    $('#txt').addEventListener('click', () => downloadBlob(exportTxt(m), `${base}.txt`));
+    $('#docx').addEventListener('click', async () => downloadBlob(await exportDocx(m), `${base()}.docx`));
+    $('#txt').addEventListener('click', () => downloadBlob(exportTxt(m), `${base()}.txt`));
   }
-  $('#aud').addEventListener('click', () => downloadBlob(audio, `${base}.${audioExt(m.mime)}`));
+  $('#aud').addEventListener('click', () => downloadBlob(audio, `${base()}.${audioExt(m.mime)}`));
   $('#share')?.addEventListener('click', async () => {
-    const files = [new File([audio], `${base}.${audioExt(m.mime)}`, { type: audio.type })];
-    if (has) files.push(new File([exportTxt(m)], `${base}.txt`, { type: 'text/plain' }));
+    const files = [new File([audio], `${base()}.${audioExt(m.mime)}`, { type: audio.type })];
+    if (has) files.push(new File([exportTxt(m)], `${base()}.txt`, { type: 'text/plain' }));
     try { if (navigator.canShare({ files })) await navigator.share({ files, title: m.title }); else toast('Delen van bestanden wordt hier niet ondersteund; gebruik "Audio opslaan".'); } catch { /* geannuleerd */ }
   });
   $('#del').addEventListener('click', async () => {
+    if (isBusy(m.id)) { toast('Dit gesprek wordt nog uitgeschreven. Pauzeer eerst.'); return; }
     if (!confirm(`"${m.title}" definitief verwijderen, inclusief audio en tekst?`)) return;
     await store.deleteMeeting(m.id); location.hash = '#/';
   });
 }
 
-// ---------- transcriptie-taak ----------
-async function startJob(m, audio, choice) {
-  if (job && ['loading', 'running'].includes(job.state)) { toast('Er loopt al een uitschrijving.'); return; }
-  pref.set('model', choice);
-  const key = pickModel(choice, hasGpu);
-  const tr = new Transcriber();
-  job = { id: m.id, meeting: m, tr, state: 'loading', text: 'Audio voorbereiden…', pct: 0, ui: detailUi };
-  const upd = (state, text, pct) => { Object.assign(job, { state, text }); if (pct != null) job.pct = pct; job.ui?.status(); };
+// ---------- wachtrij en transcriptie ----------
+function enqueue(ids) {
+  for (const id of ids) if (!isBusy(id)) queue.push(id);
+  listUi?.refresh();
+  if (detailUi && ids.includes(detailUi.id)) detailUi.ui.status();
+  pump();
+}
+
+let pumping = false;
+async function pump() {
+  if (pumping) return;
+  pumping = true;
   let wake;
   try { wake = await navigator.wakeLock?.request('screen'); } catch { /* optioneel */ }
-  upd('loading', 'Audio voorbereiden…', 2);
   try {
-    const pcm = await decodeAudio(audio);
-    if (!m.durationMs || m.imported) { m.durationMs = Math.round((pcm.length / 16000) * 1000); }
-    tr.onDownload = (l, t) => upd('loading', `Spraakmodel laden (eerste keer downloaden): ${mb(l)} van ${mb(t)}`, Math.min(90, (l / t) * 100));
-    tr.onWarn = (w) => console.warn('model-poging mislukt:', w);
-    const device = await tr.load(key, hasGpu);
-    m.transcript ||= { paragraphs: [], doneUntil: 0, done: false };
-    m.transcript.modelLabel = `${MODELS[key].id.split('/')[1]} (${device === 'webgpu' ? 'videokaart' : 'processor'})`;
-    const startSec = m.transcript.doneUntil || 0;
-    upd('running', 'Uitschrijven…', Math.round((startSec / (pcm.length / 16000)) * 100));
-    await tr.transcribe(pcm, startSec, (chunks, until) => {
-      const from = Math.max(0, m.transcript.paragraphs.length - 1);
-      appendParagraphs(m.transcript.paragraphs, chunks);
-      m.transcript.doneUntil = until;
-      store.putMeeting(m);
-      job.ui?.append(m.transcript.paragraphs, from);
-    }, ({ doneSec, totalSec, speed }) => {
-      const left = (totalSec - doneSec) / Math.max(speed, 0.01);
-      upd('running', `Uitschrijven… ${fmtTime(doneSec)} van ${fmtTime(totalSec)} (nog ± ${Math.max(1, Math.round(left / 60))} min)`, (doneSec / totalSec) * 100);
-    });
-    m.transcript.done = true;
-    await store.putMeeting(m);
-    upd('done', 'Klaar', 100);
-    job.ui?.done();
-  } catch (e) {
-    if (e.name === 'AbortError') { upd('paused', 'Gepauzeerd', job.pct); }
-    else { console.error(e); upd('error', `Uitschrijven mislukt: ${e.message}`); }
-    await store.putMeeting(m);
-    job.ui?.done();
+    while (queue.length) {
+      const id = queue.shift();
+      // Staat het gesprek open, dan hetzelfde object gebruiken zodat scherm en uitschrijving gelijk lopen.
+      const m = (detailUi?.id === id ? detailUi.m : null) || await store.getMeeting(id);
+      if (!m || m.transcript?.done) continue;
+      const state = await runJob(m);
+      if (state === 'paused') { queue = []; break; }
+    }
   } finally {
-    tr.dispose(); wake?.release().catch(() => {});
+    pumping = false;
+    wake?.release().catch(() => {});
+    listUi?.refresh();
   }
 }
 
+function pauseQueue() {
+  queue = [];
+  if (job) job.cancel = true;
+  tr.cancel();
+  listUi?.refresh();
+}
+
+async function runJob(m) {
+  const key = pickModel(pref.get('model', 'auto'), hasGpu);
+  job = { id: m.id, meeting: m, state: 'loading', text: 'Audio voorbereiden…', pct: 0, ui: detailUi?.id === m.id ? detailUi.ui : null };
+  const upd = (state, text, pct) => {
+    Object.assign(job, { state, text }); if (pct != null) job.pct = pct;
+    job.ui?.status(); listUi?.refresh();
+  };
+  upd('loading', 'Audio voorbereiden…', 1);
+  delete m.lastError;
+  try {
+    const dec = await decodeAudio(await store.getAudio(m.id, m.mime));
+    const totalSec = dec.mono.length / 16000;
+    m.channelInfo = dec.dual ? 'stereo' : 'mono';
+    const checkCancel = () => { if (job.cancel) { const e = new Error('afgebroken'); e.name = 'AbortError'; throw e; } };
+    checkCancel();
+    if (!m.durationMs || m.imported) m.durationMs = Math.round(totalSec * 1000);
+
+    tr.onDownload = (l, t) => upd('loading', `Spraakmodel laden (eerste keer downloaden): ${mb(l)} van ${mb(t)}`, Math.min(90, (l / t) * 100));
+    tr.onWarn = (w) => console.warn('model-poging mislukt:', w);
+    upd('loading', 'Spraakmodel laden…');
+    const device = await tr.load(key, hasGpu);
+    checkCancel();
+
+    const fresh = !m.transcript || (!m.transcript.paragraphs?.length && !m.transcript.segments?.length);
+    if (fresh) m.transcript = { paragraphs: [], doneUntil: 0, done: false, split: dec.dual && pref.get('split', '1') === '1' };
+    const T = m.transcript;
+    T.modelLabel = `${MODELS[key].id.split('/')[1]} (${device === 'webgpu' ? 'videokaart' : 'processor'})`;
+    if (T.split && !dec.dual) T.split = false; // zou niet mogen gebeuren; dan als mono verder
+
+    const progress = (base, scale) => ({ doneSec, speed }) => {
+      const pct = base + (doneSec / totalSec) * scale;
+      const leftSec = ((100 - pct) / 100) * totalSec * (T.split ? 2 : 1) / Math.max(speed, 0.01);
+      upd('running', `Uitschrijven… ${Math.round(pct)}% (nog ± ${Math.max(1, Math.round(leftSec / 60))} min)${T.split ? ' · sprekers apart' : ''}`, pct);
+    };
+
+    if (T.split) {
+      T.segments ||= []; T.doneCh ||= [0, 0];
+      for (const ch of [0, 1]) {
+        if (T.doneCh[ch] >= totalSec - 0.5) continue;
+        upd('running', `Uitschrijven ${speakerName(m, ch).toLowerCase()}…`, ch * 50 + (T.doneCh[ch] / totalSec) * 50);
+        await tr.transcribeSpeech(dec.channels[ch], T.doneCh[ch], (chunks, until) => {
+          T.segments.push(...chunks.map((c) => ({ ...c, speaker: ch })));
+          T.doneCh[ch] = until;
+          T.paragraphs = buildParagraphs(T.segments);
+          store.putMeeting(m);
+          job.ui?.rebuild();
+        }, progress(ch * 50, 50), dec.channels[1 - ch]);
+      }
+    } else {
+      upd('running', 'Uitschrijven…', ((T.doneUntil || 0) / totalSec) * 100);
+      await tr.transcribe(dec.mono, T.doneUntil || 0, (chunks, until) => {
+        const from = Math.max(0, T.paragraphs.length - 1);
+        appendParagraphs(T.paragraphs, chunks);
+        T.doneUntil = until;
+        store.putMeeting(m);
+        job.ui?.append(from);
+      }, progress(0, 100));
+    }
+    T.done = true;
+    await store.putMeeting(m);
+    upd('done', 'Klaar', 100);
+  } catch (e) {
+    if (e.name === 'AbortError') upd('paused', 'Gepauzeerd', job.pct);
+    else { console.error(e); m.lastError = `Uitschrijven mislukt: ${e.message}`; upd('error', m.lastError); }
+    await store.putMeeting(m);
+  }
+  job.ui?.done();
+  const state = job.state;
+  listUi?.refresh();
+  return state;
+}
+
 // ---------- instellingen ----------
-function setupSettings() {
+function openSettings() {
   const dlg = $('#settings');
-  $('#btnSettings').addEventListener('click', async () => {
-    $('#setPrompt').value = pref.get('prompt', DEFAULT_PROMPT);
-    const u = await store.usage();
-    $('#setUsage').textContent = u ? `Opslag in gebruik: ${mb(u.used)} (modelbestanden meegeteld).` : '';
-    dlg.showModal();
-  });
-  $('#setSave').addEventListener('click', () => { pref.set('prompt', $('#setPrompt').value); });
-  $('#setReset').addEventListener('click', () => { $('#setPrompt').value = DEFAULT_PROMPT; });
+  const draft = Object.fromEntries(Object.keys(TYPES).map((k) => [k, promptFor(k)]));
+  let cur = $('#setType').value || 'schade';
+  $('#setName').value = pref.get('name', '');
+  $('#setRetention').value = String(retentionDays());
+  $('#setPrompt').value = draft[cur];
+  $('#setType').onchange = () => { draft[cur] = $('#setPrompt').value; cur = $('#setType').value; $('#setPrompt').value = draft[cur]; };
+  $('#setReset').onclick = () => { $('#setPrompt').value = DEFAULT_PROMPTS[cur]; };
+  $('#setSave').onclick = () => {
+    draft[cur] = $('#setPrompt').value;
+    for (const [k, v] of Object.entries(draft)) pref.set('prompt_' + k, v);
+    pref.set('name', $('#setName').value.trim());
+    pref.set('retention', $('#setRetention').value);
+    if (retentionDays()) pref.set('retHintSeen', '1');
+  };
+  store.usage().then((u) => { $('#setUsage').textContent = u ? `Opslag in gebruik: ${mb(u.used)} (modelbestanden meegeteld).` : ''; });
+  dlg.addEventListener('close', () => { if (['', '#/', '#'].includes(location.hash)) route(); }, { once: true });
+  dlg.showModal();
+}
+
+// Eenmalig: een aangepaste opdracht uit de eerste versie bewaren als Hypotheek-opdracht.
+function migratePrefs() {
+  const old = pref.get('prompt', null);
+  if (old == null) return;
+  if (old.trim() !== LEGACY_PROMPT.trim() && pref.get('prompt_hypotheek', null) == null) {
+    pref.set('prompt_hypotheek', old.replace(/\s*TRANSCRIPT:\s*$/, '').trim());
+  }
+  try { localStorage.removeItem('go_prompt'); } catch { /* niets */ }
 }
 
 // ---------- start ----------
 (async function init() {
   hasGpu = await detectGpu();
+  migratePrefs();
   await store.recoverInterrupted().catch(console.error);
-  setupSettings();
+  $('#btnSettings').addEventListener('click', openSettings);
   route();
   // Offline gebruik + multi-thread rekenen: na de eerste installatie van de service worker eenmalig herladen.
   if ('serviceWorker' in navigator) {
     try {
       await navigator.serviceWorker.register('sw.js');
       await navigator.serviceWorker.ready;
-      if (!crossOriginIsolated && !rec && !job && !sessionStorage.getItem('go_coi')) {
+      if (!crossOriginIsolated && !rec && !job && !queue.length && !sessionStorage.getItem('go_coi')) {
         sessionStorage.setItem('go_coi', '1'); location.reload();
       }
     } catch { /* app werkt ook zonder */ }
