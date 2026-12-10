@@ -48,6 +48,16 @@ export async function getAudio(id, mime) {
   return new Blob(rows.map((r) => r.blob), { type: mime || rows[0]?.blob?.type || 'audio/webm' });
 }
 
+// Audio van een gesprek in één keer vervangen (na knippen). Oude stukjes worden echt verwijderd.
+export async function replaceAudio(id, blob) {
+  await run('chunks', 'readwrite', async (t) => {
+    const st = t.objectStore('chunks');
+    const keys = await wrap(st.index('meeting').getAllKeys(id));
+    keys.forEach((k) => st.delete(k));
+    st.add({ meetingId: id, blob });
+  });
+}
+
 export async function deleteMeeting(id) {
   await run(['meetings', 'chunks'], 'readwrite', async (t) => {
     const keys = await wrap(t.objectStore('chunks').index('meeting').getAllKeys(id));

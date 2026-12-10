@@ -26,13 +26,25 @@
       <input id="setName" type="text" autocomplete="name" placeholder="Voor- en achternaam"></label>
     <label class="field">Bewaartermijn: gesprekken automatisch verwijderen na
       <select id="setRetention">
-        <option value="0">Nooit (zelf verwijderen)</option>
+        <option value="0">Nooit (niet aanbevolen bij klantgegevens)</option>
         <option value="14">14 dagen</option>
-        <option value="30">30 dagen</option>
+        <option value="30">30 dagen (aanbevolen)</option>
         <option value="60">60 dagen</option>
         <option value="90">90 dagen</option>
       </select></label>
     <p class="muted small">Gerekend vanaf het moment dat het gesprek aan de app is toegevoegd. Gesprekken met "Niet automatisch verwijderen" blijven staan. Exporteer wat je wilt bewaren naar het dossier.</p>
+    <p class="muted small">Privacy: opnames en tekst staan onversleuteld in de browseropslag van dit apparaat. Zet schijfversleuteling aan (Windows: BitLocker) en een schermvergrendeling.</p>
+    <label class="field">Samenvatting maken in
+      <select id="setAi">
+        <option value="claude">Claude (claude.ai)</option>
+        <option value="copilot">Microsoft 365 Copilot</option>
+        <option value="eigen">Eigen adres…</option>
+      </select></label>
+    <input id="setAiUrl" type="text" inputmode="url" placeholder="https://…" aria-label="Eigen adres van de AI-dienst" hidden>
+    <p class="muted small">"Maak samenvatting" kopieert de opdracht en opent deze dienst in een nieuw tabblad. Gebruik alleen een zakelijk account waarbij kantoor heeft vastgelegd dat gegevens niet voor training worden gebruikt.</p>
+    <label class="field">Woordenlijst <span class="muted small">(namen, banken, plaatsen, werkgevers, vaktermen; één per regel)</span>
+      <textarea id="setVocab" rows="8" spellcheck="false"></textarea></label>
+    <p class="muted small">"Fries / Nederlands" geeft twee schrijfwijzen. Een bekende verkeerde herkenning leer je de app zo: <code>Tresoar = het resort</code>. De lijst gaat mee in de samenvattingsopdracht en de app markeert woorden die erop lijken. <button id="setVocabReset" class="link small" type="button">Standaardlijst terugzetten</button></p>
     <label class="field">Samenvattingsopdracht voor
       <select id="setType">
         <option value="schade">Schade</option>
@@ -40,7 +52,10 @@
         <option value="algemeen">Algemeen</option>
       </select></label>
     <textarea id="setPrompt" rows="14" aria-label="Samenvattingsopdracht"></textarea>
-    <p class="muted small">De app zet er automatisch de gegevens van het gesprek (soort, titel, datum, duur, jouw naam) en het transcript onder.</p>
+    <p class="muted small">De app zet er automatisch de vaste regels (niets verzinnen, twijfel onder "Controleren" met tijdstip, eerst vragen stellen, enz.), de gegevens van het gesprek (deelnemers, woordenlijst) en het transcript met tijdstippen onder.</p>
+    <label class="field">Fries model (experimenteel): Hugging Face-naam
+      <input id="setFy" type="text" placeholder="bijv. jouwnaam/whisper-small-fy-NL-onnx" autocomplete="off" spellcheck="false"></label>
+    <p class="muted small">Standaard: johmeijer10/whisper-small-fy-NL-onnx. Leeg = niet gebruiken. <a href="#/test" onclick="this.closest('dialog').close()">Modellen vergelijken (testbank)</a></p>
     <p id="setUsage" class="muted small"></p>
     <div class="row">
       <button id="setReset" class="btn ghost" type="button">Standaardtekst terugzetten</button>
@@ -56,10 +71,13 @@
     <p id="impCount" class="muted"></p>
     <p class="field">Soort gesprek</p>
     <div class="segs" id="impTypes"></div>
+    <label class="field" id="impPplWrap">Deelnemers <span class="muted small">(optioneel, één per regel: naam – rol)</span>
+      <textarea id="impPpl" rows="3" placeholder="J. de Vries – klant"></textarea></label>
+    <label class="check"><input id="impConsent" type="checkbox" required> De gesprekspartner(s) wisten van de opname en hebben toestemming gegeven.</label>
     <label class="check"><input id="impNow" type="checkbox"> Meteen uitschrijven (één voor één, op de achtergrond)</label>
     <p class="muted small">De gespreksdatum wordt overgenomen van het bestand; je kunt die later aanpassen.</p>
     <div class="row">
-      <button class="btn ghost" value="cancel">Annuleren</button>
+      <button class="btn ghost" value="cancel" formnovalidate>Annuleren</button>
       <button class="btn" value="ok">Importeren</button>
     </div>
   </form>
