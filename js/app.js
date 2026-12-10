@@ -2,7 +2,8 @@ import * as store from './store.js';
 import { DEFAULT_VOCAB, prepareLexicon, findMarks, markHtml, replaceAll } from './review.js';
 import { parseTime, encodeWav, trimTranscript } from './trim.js';
 import { Recorder, pickMime } from './recorder.js';
-import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops } from './transcriber.js';
+import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops, speechRegions } from './transcriber.js';
+import { fillGaps, turnsToRegions } from './diarize.js';
 import {
   TYPES, typeOf, DEFAULT_PROMPTS, LEGACY_PROMPT, fmtTime, fmtDate, fmtDur, clockTime, fileBase, speakerName,
   transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES, flagText, participantList,
@@ -73,6 +74,12 @@ const readPrepFields = (m) => {
   const ppl = $('#ppl')?.value.trim(), voc = $('#vocab')?.value.trim();
   if (ppl != null) { if (ppl) m.participants = ppl; else delete m.participants; }
   if (voc != null) { if (voc) m.vocab = voc; else delete m.vocab; }
+};
+// Verwacht aantal sprekers: uit de keuze bij het gesprek, anders het aantal deelnemers (2 t/m 6), anders zelf bepalen.
+const speakerCount = (m) => {
+  if (m.speakerCount) return m.speakerCount;
+  const n = participantList(m).length;
+  return n >= 2 && n <= 6 ? n : 0;
 };
 const participantNames = (m) => participantList(m).map((l) => l.split(/\s[–-]\s|,/)[0].trim()).filter(Boolean);
 const lexiconFor = (m) => prepareLexicon(`${vocabText()}\n${m.vocab || ''}`, participantNames(m));
@@ -352,6 +359,23 @@ async function viewDetail(id) {
   renderPanel(m);
   renderActions(m, audio);
   renderTrim(m);
+  $('#tpanel').addEventListener('click', (e) => {
+    const b = e.target.closest('.ts'); if (!b) return;
+    const p = $('#player'); p.currentTime = Number(b.dataset.t); p.play().catch(() => {});
+  });
+  // Spreker van één alinea aanpassen: klik op het label.
+  $('#transcript').addEventListener('click', (e) => {
+    const lab = e.target.closest('button.spk'); if (!lab || !m.transcript?.diarized) return;
+    const i = Number(lab.dataset.i), paras = m.transcript.paragraphs;
+    const n = Math.max(0, ...paras.map((p) => (p.speaker ?? -1) + 1));
+    const sel = document.createElement('select');
+    sel.className = 'spkpick';
+    sel.innerHTML = [...Array.from({ length: n }, (_, s) => [s, speakerName(m, s)]), [-1, 'Spreker ?']]
+      .map(([s, name]) => `<option value="${s}" ${paras[i].speaker === s ? 'selected' : ''}>${esc(name)}</option>`).join('');
+    lab.replaceWith(sel); sel.focus();
+    const done = async () => { paras[i].speaker = Number(sel.value); await save(); renderTranscript(); };
+    sel.addEventListener('change', done); sel.addEventListener('blur', () => renderTranscript());
+  });
 
   const ui = {
     status: () => renderPanel(m),
@@ -369,7 +393,7 @@ async function viewDetail(id) {
   cleanup = () => { URL.revokeObjectURL(url); detailUi = null; if (job) job.ui = null; };
 }
 
-const paraHtml = (m, p, i, lex) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${lex ? markHtml(p.text, findMarks(p.text, lex), esc) : esc(p.text)}</div>${p.flag ? `<button class="flag" data-t="${Math.floor(p.start)}" title="Afspelen vanaf dit punt">${esc(flagText(p))}</button>` : ''}</div></div>`;
+const paraHtml = (m, p, i, lex) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? (m.transcript?.diarized ? `<button class="spk spk${p.speaker}" data-i="${i}" type="button" title="Andere spreker kiezen">${esc(speakerName(m, p.speaker))}</button>` : `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>`) : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${lex ? markHtml(p.text, findMarks(p.text, lex), esc) : esc(p.text)}</div>${p.flag ? `<button class="flag" data-t="${Math.floor(p.start)}" title="Afspelen vanaf dit punt">${esc(flagText(p))}</button>` : ''}</div></div>`;
 
 // Begin en einde wegknippen: het deel erbuiten wordt definitief verwijderd uit audio en tekst.
 function renderTrim(m) {
@@ -493,9 +517,18 @@ function renderPanel(m) {
     return;
   }
   if (trs?.done) {
-    host.innerHTML = `<h3>Uitgeschreven</h3><p class="muted small">Model: ${esc(trs.modelLabel || '')}${trs.split ? ' · sprekers gescheiden via stereokanalen' : m.channelInfo === 'mono' ? ' · mono-opname, sprekers niet te scheiden' : ''}. Klik op een tijdstempel om naar die plek te springen; klik in de tekst om te corrigeren.</p>
+    host.innerHTML = `<h3>Uitgeschreven</h3><p class="muted small">Model: ${esc(trs.modelLabel || '')}${trs.split ? ' · sprekers gescheiden via stereokanalen' : trs.diarized ? ' · sprekers herkend op stem' : m.channelInfo === 'mono' ? ' · sprekers niet herkend' : ''}. Klik op een tijdstempel om naar die plek te springen; klik in de tekst om te corrigeren.</p>
       ${trs.loops ? `<p class="warnline">⚠ ${trs.loops} stuk${trs.loops === 1 ? '' : 'ken'} waar de spraakherkenning bleef hangen of niets verstond. Ze staan geel gemarkeerd; klik erop om die audio te beluisteren.</p>` : ''}
+      ${trs.diarized ? speakerNamer(m) : ''}
       <div class="row">${trs.split ? '<button id="swap" class="btn ghost small">Wissel sprekers</button>' : ''}<button id="again" class="btn ghost small">Opnieuw uitschrijven…</button></div>`;
+    host.querySelectorAll('.spkname').forEach((sel) => sel.addEventListener('change', async () => {
+      let v = sel.value;
+      if (v === '__other') { v = (prompt('Naam van deze spreker:') || '').trim(); if (!v) { sel.value = ''; return; } }
+      const names = [...(m.speakerNames || [])];
+      names[Number(sel.dataset.s)] = v || undefined;
+      m.speakerNames = names;
+      await store.putMeeting(m); detailUi?.ui.rebuild(); renderPanel(m);
+    }));
     $('#swap')?.addEventListener('click', async () => {
       m.speakerNames = [...(m.speakerNames || ['Medewerker', 'Gesprekspartner'])].reverse();
       await store.putMeeting(m); detailUi?.ui.rebuild();
@@ -512,7 +545,10 @@ function renderPanel(m) {
     <label class="field">Model
       <select id="model"><option value="auto">Automatisch (${hasGpu ? 'nauwkeurigste' : 'standaard'})</option>
       ${Object.entries(MODELS).filter(([, v]) => hasGpu || !v.gpuOnly).map(([k, v]) => `<option value="${k}" ${pref.get('model', 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
-    ${partial ? '' : `<label class="check"><input id="split" type="checkbox" ${pref.get('split', '1') === '1' ? 'checked' : ''}> Sprekers scheiden als de opname stereo is (elke spreker op een eigen kanaal, zoals bij veel telefooncentrales)</label>`}
+    ${partial ? '' : `<label class="check"><input id="diarize" type="checkbox" ${pref.get('diarize', '1') === '1' ? 'checked' : ''}> Sprekers herkennen op stem (tafelgesprek met één microfoon; kost op de laptop een paar minuten extra)</label>
+      <label class="field inline">Aantal sprekers
+        <select id="spkCount"><option value="0">Automatisch${speakerCount({ ...m, speakerCount: 0 }) ? ` (${speakerCount({ ...m, speakerCount: 0 })}, volgens deelnemers)` : ''}</option>${[2, 3, 4, 5].map((n) => `<option value="${n}" ${m.speakerCount === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label class="check"><input id="split" type="checkbox" ${pref.get('split', '1') === '1' ? 'checked' : ''}> Sprekers scheiden via de kanalen als de opname stereo is (elke spreker op een eigen kanaal, zoals bij veel telefooncentrales)</label>`}
     ${m.channelInfo === 'mono' && !partial ? '<p class="muted small">Eerder vastgesteld: deze opname is mono, dus sprekers scheiden kan hier niet.</p>' : ''}
     ${partial || m.trimmed ? '' : '<p class="hint small">💡 Tip: knip eerst privépraat aan het begin en einde weg (hierboven). Dat scheelt rekentijd en die tekst komt dan nooit in het transcript.</p>'}
     <button id="go" class="btn big">${partial ? 'Hervatten' : 'Uitschrijven starten'}</button>
@@ -520,8 +556,26 @@ function renderPanel(m) {
   $('#go').addEventListener('click', () => {
     pref.set('model', $('#model').value);
     if ($('#split')) pref.set('split', $('#split').checked ? '1' : '0');
+    if ($('#diarize')) pref.set('diarize', $('#diarize').checked ? '1' : '0');
+    if ($('#spkCount')) { const n = Number($('#spkCount').value); if (n) m.speakerCount = n; else delete m.speakerCount; store.putMeeting(m); }
     enqueue([m.id]);
   });
+}
+
+// Sprekers koppelen aan namen. Niet gekoppeld = "Spreker 1" enz.; de app vult nooit zelf een naam in.
+function speakerNamer(m) {
+  const paras = m.transcript?.paragraphs || [];
+  const n = Math.max(0, ...paras.map((p) => (p.speaker ?? -1) + 1));
+  if (!n) return '';
+  const names = participantNames(m);
+  const time = (s) => paras.filter((p) => p.speaker === s).reduce((t, p) => t + (p.end - p.start), 0);
+  return `<div class="namer"><p class="muted small">Luister naar een stuk van elke spreker (klik op een tijdstip) en kies wie het is. "Spreker ?" betekent dat de app niet zeker weet wie het was; klik op het label bij de tekst om dat zelf aan te passen.</p>
+    ${Array.from({ length: n }, (_, s) => {
+      const cur = m.speakerNames?.[s] || '';
+      const first = paras.find((p) => p.speaker === s);
+      return `<label class="namerow"><span class="spk spk${s}">Spreker ${s + 1}</span> ${first ? `<button class="ts" data-t="${Math.floor(first.start)}" type="button">${fmtTime(first.start)}</button>` : ''} <span class="muted small">${Math.round(time(s) / 60)} min</span>
+        <select class="spkname" data-s="${s}"><option value="">— nog niet gekoppeld —</option>${[...new Set([...names, ...(cur ? [cur] : [])])].map((x) => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}<option value="__other">Andere naam…</option></select></label>`;
+    }).join('')}</div>`;
 }
 
 function renderActions(m, audio) {
@@ -634,11 +688,29 @@ async function runJob(m) {
     const device = await tr.load(key, hasGpu);
     checkCancel();
 
-    const fresh = !m.transcript || (!m.transcript.paragraphs?.length && !m.transcript.segments?.length);
-    if (fresh) m.transcript = { paragraphs: [], doneUntil: 0, done: false, split: dec.dual && pref.get('split', '1') === '1' };
+    const fresh = !m.transcript || (!m.transcript.paragraphs?.length && !m.transcript.segments?.length && !m.transcript.turns);
+    if (fresh) {
+      const split = dec.dual && pref.get('split', '1') === '1';
+      m.transcript = { paragraphs: [], doneUntil: 0, done: false, split, diarize: !split && pref.get('diarize', '1') === '1' };
+    }
     const T = m.transcript;
     T.modelLabel = `${MODELS[key].id.split('/')[1]} (${device === 'webgpu' ? 'videokaart' : 'processor'})`;
     if (T.split && !dec.dual) T.split = false; // zou niet mogen gebeuren; dan als mono verder
+
+    // Sprekerherkenning (mono): eerst wie wanneer spreekt, daarna per sprekerbeurt uitschrijven.
+    const DIA = T.diarize ? 12 : 0; // deel van de voortgangsbalk
+    if (T.diarize && !T.turns) {
+      tr.onDiarizeStatus = (text) => upd('running', text, 1);
+      tr.onDiarizeProgress = (f) => upd('running', `Sprekers herkennen… ${Math.round(f * 100)}%`, f * DIA);
+      upd('running', 'Sprekers herkennen…', 1);
+      const r = await tr.diarize(dec.mono, speakerCount(m));
+      dec.mono = r.audio;
+      const speech = speechRegions(dec.mono).map((x) => ({ start: x.s / 16000, end: x.e / 16000 }));
+      T.turns = fillGaps(r.turns, speech);
+      T.diarized = true;
+      await store.putMeeting(m);
+      checkCancel();
+    }
 
     const progress = (base, scale) => ({ doneSec, speed }) => {
       const pct = base + (doneSec / totalSec) * scale;
@@ -660,14 +732,14 @@ async function runJob(m) {
         }, progress(ch * 50, 50), dec.channels[1 - ch]);
       }
     } else {
-      upd('running', 'Uitschrijven…', ((T.doneUntil || 0) / totalSec) * 100);
+      upd('running', 'Uitschrijven…', DIA + ((T.doneUntil || 0) / totalSec) * (100 - DIA));
       await tr.transcribe(dec.mono, T.doneUntil || 0, (chunks, until) => {
         const from = Math.max(0, T.paragraphs.length - 1);
         appendParagraphs(T.paragraphs, chunks);
         T.doneUntil = until;
         store.putMeeting(m);
         job.ui?.append(from);
-      }, progress(0, 100));
+      }, progress(DIA, 100 - DIA), { regions: T.turns ? turnsToRegions(T.turns) : null });
     }
     T.paragraphs = cleanupLoops(T.split ? buildParagraphs(T.segments) : T.paragraphs);
     T.loops = T.paragraphs.filter((p) => p.flag).length;

@@ -93,3 +93,13 @@ code { font: 13px ui-monospace, monospace; background: var(--line); padding: 0 4
 .trimrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0; }
 .trimrow label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
 .trimrow input { width: 110px; font: 15px ui-monospace, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+/* sprekers */
+button.spk { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline dotted; }
+.spk.spk2 { color: #2e7d32; } .spk.spk3 { color: #7b1fa2; } .spk.spk4 { color: #00838f; } .spk.spk-1 { color: var(--muted); }
+@media (prefers-color-scheme: dark) { .spk.spk2 { color: #81c784; } .spk.spk3 { color: #ce93d8; } .spk.spk4 { color: #4dd0e1; } }
+.namer { margin: 8px 0; display: grid; gap: 6px; }
+.namerow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.namerow select { width: auto; flex: 1 1 200px; padding: 6px 10px; }
+.spkpick { width: auto; padding: 2px 6px; font-size: 13px; }
+.field.inline { display: flex; gap: 10px; align-items: center; font-weight: 600; }
+.field.inline select { width: auto; }

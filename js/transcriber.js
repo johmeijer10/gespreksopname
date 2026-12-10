@@ -240,6 +240,9 @@ export class Transcriber {
       else if (m.type === 'warn') this.onWarn?.(m.message);
       else if (m.type === 'ready') { this._ready?.resolve(m.device); }
       else if (m.type === 'result') this.pending.get(m.id)?.resolve(m.chunks);
+      else if (m.type === 'diarized') this.pending.get(m.id)?.resolve({ turns: m.turns, audio: m.audio });
+      else if (m.type === 'dprogress') this.onDiarizeProgress?.(m.done);
+      else if (m.type === 'dstatus') this.onDiarizeStatus?.(m.text);
       else if (m.type === 'error') {
         if (m.id && this.pending.has(m.id)) this.pending.get(m.id).reject(new Error(m.message));
         else this._ready?.reject(new Error(m.message));
@@ -332,6 +335,20 @@ export class Transcriber {
   // Variant voor één kanaal van een stereo-telefoongesprek: alleen de spraakstukken van dat kanaal.
   transcribeSpeech(audio, startSec, onSegment, onProgress, other = null) {
     return this.transcribe(audio, startSec, onSegment, onProgress, { regions: speechRegions(audio, other), join: true });
+  }
+
+  /**
+   * Sprekerherkenning voor een mono-opname. De audio gaat zonder kopie naar de worker en komt terug:
+   * gebruik daarna de teruggegeven `audio` (het origineel is leeg).
+   * @param speakers verwacht aantal sprekers (0 = zelf bepalen)
+   * @returns {turns: [{start, end, speaker}], audio}
+   */
+  diarize(audio, speakers = 0) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.worker.postMessage({ type: 'diarize', id, audio, speakers }, [audio.buffer]);
+    }).finally(() => this.pending.delete(id));
   }
 
   dispose() { this.cancel(); }
