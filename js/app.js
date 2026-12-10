@@ -549,7 +549,7 @@ function renderPanel(m) {
   host.innerHTML = `<h3>${partial ? 'Uitschrijven hervatten' : 'Uitschrijven'}</h3>${err}
     <label class="field">Model
       <select id="model"><option value="auto">Automatisch (${hasGpu ? 'nauwkeurigste' : 'standaard'})</option>
-      ${Object.keys(MODELS).filter((k) => modelAvailable(k, hasGpu)).map((k) => [k, MODELS[k]]).map(([k, v]) => `<option value="${k}" ${pref.get('model', 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
+      ${Object.keys(MODELS).filter((k) => modelAvailable(k, hasGpu)).map((k) => [k, MODELS[k]]).map(([k, v]) => `<option value="${k}" ${(m.modelChoice || pref.get('model', 'auto')) === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
     ${partial ? '' : `<label class="check"><input id="diarize" type="checkbox" ${pref.get('diarize', '1') === '1' ? 'checked' : ''}> Sprekers herkennen op stem (tafelgesprek met één microfoon; kost op de laptop een paar minuten extra)</label>
       <label class="field inline">Aantal sprekers
         <select id="spkCount"><option value="0">Automatisch${speakerCount({ ...m, speakerCount: 0 }) ? ` (${speakerCount({ ...m, speakerCount: 0 })}, volgens deelnemers)` : ''}</option>${[2, 3, 4, 5].map((n) => `<option value="${n}" ${m.speakerCount === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -557,12 +557,15 @@ function renderPanel(m) {
     ${m.channelInfo === 'mono' && !partial ? '<p class="muted small">Eerder vastgesteld: deze opname is mono, dus sprekers scheiden kan hier niet.</p>' : ''}
     ${partial || m.trimmed ? '' : '<p class="hint small">💡 Tip: knip eerst privépraat aan het begin en einde weg (hierboven). Dat scheelt rekentijd en die tekst komt dan nooit in het transcript.</p>'}
     <button id="go" class="btn big">${partial ? 'Hervatten' : 'Uitschrijven starten'}</button>
-    <p class="muted small">De eerste keer wordt het spraakmodel gedownload (daarna offline). De standaardmodellen kennen geen Fries en schrijven het als Nederlands uit${MODELS.fries.id ? '; probeer bij veel Fries het Friese model' : ''}. ${hasGpu ? '' : 'Deze browser heeft geen WebGPU: uitschrijven gaat dan trager; gebruik bij voorkeur Chrome of Edge op de laptop.'}</p>`;
-  $('#go').addEventListener('click', () => {
-    pref.set('model', $('#model').value);
+    <p class="muted small">De eerste keer wordt het spraakmodel gedownload (daarna offline). ${MODELS.fries.id ? 'Nederlands gesprek: kies Automatisch. Veel Fries: kies het Friese model (geldt alleen voor dit gesprek).' : 'De standaardmodellen kennen geen Fries en schrijven het als Nederlands uit.'} ${hasGpu ? '' : 'Deze browser heeft geen WebGPU: uitschrijven gaat dan trager; gebruik bij voorkeur Chrome of Edge op de laptop.'}</p>`;
+  $('#go').addEventListener('click', async () => {
+    // Keuze geldt voor dit gesprek. Het Friese model wordt niet de standaard voor volgende (vaak Nederlandse) gesprekken.
+    m.modelChoice = $('#model').value;
+    if (m.modelChoice !== 'fries') pref.set('model', m.modelChoice);
     if ($('#split')) pref.set('split', $('#split').checked ? '1' : '0');
     if ($('#diarize')) pref.set('diarize', $('#diarize').checked ? '1' : '0');
-    if ($('#spkCount')) { const n = Number($('#spkCount').value); if (n) m.speakerCount = n; else delete m.speakerCount; store.putMeeting(m); }
+    if ($('#spkCount')) { const n = Number($('#spkCount').value); if (n) m.speakerCount = n; else delete m.speakerCount; }
+    await store.putMeeting(m);
     enqueue([m.id]);
   });
 }
@@ -679,7 +682,7 @@ function pauseQueue() {
 }
 
 async function runJob(m) {
-  const key = pickModel(pref.get('model', 'auto'), hasGpu);
+  const key = pickModel(m.modelChoice || pref.get('model', 'auto'), hasGpu);
   job = { id: m.id, meeting: m, state: 'loading', text: 'Audio voorbereiden…', pct: 0, ui: detailUi?.id === m.id ? detailUi.ui : null };
   const upd = (state, text, pct) => {
     Object.assign(job, { state, text }); if (pct != null) job.pct = pct;
