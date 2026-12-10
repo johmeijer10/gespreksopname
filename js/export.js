@@ -1,4 +1,5 @@
 // Soorten gesprekken, samenvattingsopdrachten, opmaak, export (txt/docx), kopiëren en delen.
+import { parseVocab } from './review.js';
 
 export const TYPES = {
   algemeen: { label: 'Algemeen', hint: 'Noem aan het begin met wie je spreekt en waarover het gaat.' },
@@ -104,13 +105,9 @@ export function transcriptText(m, { timestamps = true } = {}) {
 
 // Lijst met juiste schrijfwijzen: vaste lijst uit Instellingen plus de aanvulling bij dit gesprek.
 export function vocabList(m, globalVocab = '') {
-  const seen = new Set(), out = [];
-  for (const w of `${globalVocab}\n${m?.vocab || ''}`.split(/[\n,;]+/)) {
-    const t = w.trim();
-    if (t && !t.startsWith('#') && !seen.has(t.toLowerCase())) { seen.add(t.toLowerCase()); out.push(t); }
-  }
-  return out;
+  return parseVocab(`${globalVocab}\n${m?.vocab || ''}`).terms;
 }
+const vocabFixes = (m, globalVocab = '') => parseVocab(`${globalVocab}\n${m?.vocab || ''}`).fixes;
 
 // Deelnemers zoals ingevuld: één per regel, "naam – rol".
 export const participantList = (m) => String(m?.participants || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
@@ -130,6 +127,8 @@ function dataBlock(m, { vocab = '' } = {}) {
   if (spk) lines.push(spk);
   const words = vocabList(m, vocab);
   if (words.length) lines.push(`Woordenlijst met juiste schrijfwijzen (namen, banken, plaatsen, vaktermen): ${words.join(', ')}`);
+  const fixes = vocabFixes(m, vocab);
+  if (fixes.length) lines.push(`Bekende verkeerde herkenningen: ${fixes.map((f) => f.wrong.map((w) => `"${w}" is meestal ${f.right}`).join('; ')).join('; ')}`);
   lines.push('Let op: automatisch uitgeschreven opname, deels in het Fries gevoerd en als Nederlands weergegeven. Woorden, namen, nummers en bedragen kunnen fout zijn. Tijdstippen staan tussen [ ] in de vorm uu:mm:ss.');
   return lines.join('\n');
 }
@@ -166,7 +165,7 @@ function headerLines(m) {
   if (m.employee) l.push(`Medewerker: ${m.employee}`);
   const ppl = participantList(m);
   if (ppl.length) l.push(`Deelnemers: ${ppl.join('; ')}`);
-  l.push(m.consentAt ? `Toestemming voor opname: vastgelegd ${fmtDate(m.consentAt)}` : 'Toestemming voor opname: niet vastgelegd in de app');
+  l.push(m.consentAt ? `Toestemming voor opname: vastgelegd ${fmtDate(m.consentAt)}${m.consentNote ? ` (${m.consentNote})` : ''}` : 'Toestemming voor opname: niet vastgelegd in de app');
   if (m.trimmed) l.push(`Ingekort: begin en/of einde van de opname verwijderd op ${fmtDate(m.trimmed.at)}`);
   return l;
 }

@@ -1,10 +1,10 @@
 import * as store from './store.js';
-import { DEFAULT_VOCAB } from './review.js';
+import { DEFAULT_VOCAB, prepareLexicon, findMarks, markHtml, replaceAll } from './review.js';
 import { Recorder, pickMime } from './recorder.js';
 import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops } from './transcriber.js';
 import {
   TYPES, typeOf, DEFAULT_PROMPTS, LEGACY_PROMPT, fmtTime, fmtDate, fmtDur, clockTime, fileBase, speakerName,
-  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES, flagText,
+  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES, flagText, participantList,
 } from './export.js';
 
 const $view = document.getElementById('view');
@@ -61,6 +61,20 @@ function newMeeting(title, mime, type) {
     employee: pref.get('name', '') || undefined,
   };
 }
+
+// Deelnemers en woorden voor dit gesprek (vóór de opname, bij importeren en op de gesprekspagina).
+const prepFields = (m = {}) => `
+    <label class="field">Deelnemers <span class="muted small">(één per regel: naam – rol)</span>
+      <textarea id="ppl" rows="3" placeholder="J. de Vries – klant&#10;A. de Vries-Bakker – partner&#10;${esc(pref.get('name', '') || 'Jouw naam')} – adviseur">${esc(m.participants || '')}</textarea></label>
+    <label class="field">Woorden voor dit gesprek <span class="muted small">(optioneel: werkgever, straat, bank … één per regel)</span>
+      <textarea id="vocab" rows="2" placeholder="Werkgever BV&#10;Tsjerkestrjitte">${esc(m.vocab || '')}</textarea></label>`;
+const readPrepFields = (m) => {
+  const ppl = $('#ppl')?.value.trim(), voc = $('#vocab')?.value.trim();
+  if (ppl != null) { if (ppl) m.participants = ppl; else delete m.participants; }
+  if (voc != null) { if (voc) m.vocab = voc; else delete m.vocab; }
+};
+const participantNames = (m) => participantList(m).map((l) => l.split(/\s[–-]\s|,/)[0].trim()).filter(Boolean);
+const lexiconFor = (m) => prepareLexicon(`${vocabText()}\n${m.vocab || ''}`, participantNames(m));
 
 const typeChip = (m) => `<span class="chip t-${typeOf(m)}">${TYPES[typeOf(m)].label}</span>`;
 
@@ -171,6 +185,8 @@ async function importFiles(files) {
   $('#impCount').textContent = files.length === 1 ? `1 bestand: ${files[0].name}` : `${files.length} bestanden`;
   $('#impTypes').innerHTML = Object.entries(TYPES).map(([k, v]) => `<label class="seg"><input type="radio" name="impType" value="${k}" ${k === lastType ? 'checked' : ''}><span>${v.label}</span></label>`).join('');
   $('#impNow').checked = pref.get('impNow', '1') === '1';
+  $('#impPplWrap').hidden = files.length !== 1; $('#impPpl').value = '';
+  $('#impConsent').checked = false;
   dlg.returnValue = '';
   dlg.showModal();
   const ok = await new Promise((res) => { dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }); });
@@ -184,6 +200,8 @@ async function importFiles(files) {
     const m = newMeeting(f.name.replace(/\.[^.]+$/, ''), f.type || 'audio/mpeg', type);
     if (f.lastModified) m.createdAt = f.lastModified; // datum van het gesprek, niet van importeren
     m.imported = true;
+    m.consentAt = Date.now(); m.consentNote = 'bevestigd bij importeren';
+    if (files.length === 1 && $('#impPpl').value.trim()) m.participants = $('#impPpl').value.trim();
     await store.putMeeting(m); await store.addChunk(m.id, f);
     ids.push(m.id);
   }
@@ -208,6 +226,7 @@ function viewRecord() {
     <p id="typeHint" class="hint small"></p>
     <label class="field">Titel (optioneel)
       <input id="title" type="text" placeholder="bijv. TEM Expertise Dekra en herstelafspraak" autocomplete="off"></label>
+    ${prepFields()}
     <label class="check"><input id="consent" type="checkbox"> De gesprekspartner weet van de opname en heeft toestemming gegeven.</label>
     <button id="start" class="btn big rec" disabled>● Opname starten</button>
     <p class="muted small">Leg de telefoon of laptop met de microfoon naar de tafel gericht, midden tussen de sprekers. Laat het scherm aan staan tijdens de opname.</p>`;
@@ -220,6 +239,7 @@ function viewRecord() {
     start.disabled = true;
     const m = newMeeting($('#title').value.trim(), pickMime(), type);
     m.status = 'recording'; m.consentAt = Date.now();
+    readPrepFields(m);
     const recorder = new Recorder({
       onTick: (ms) => rec?.ui?.tick(ms),
       onLevel: (v) => rec?.ui?.level(v),
@@ -293,8 +313,10 @@ async function viewDetail(id) {
       <label class="check inline"><input id="keep" type="checkbox" ${m.keep ? 'checked' : ''}> Niet automatisch verwijderen</label>
     </div>
     <p class="muted small" id="meta"></p>
+    <details class="prep" ${m.participants ? '' : 'open'}><summary>Deelnemers en woorden voor dit gesprek</summary>${prepFields(m)}</details>
     <audio id="player" controls preload="metadata" src="${url}"></audio>
     <section class="panel" id="tpanel"></section>
+    <section class="panel review" id="review" hidden></section>
     <section id="transcript"></section>
     <section class="actions" id="actions"></section>`;
 
@@ -305,8 +327,13 @@ async function viewDetail(id) {
   $('#type').addEventListener('change', (e) => { m.type = e.target.value; save(); renderActions(m, audio); });
   $('#date').addEventListener('change', (e) => { const t = new Date(e.target.value).getTime(); if (t) { m.createdAt = t; save(); } });
   $('#keep').addEventListener('change', (e) => { m.keep = e.target.checked; save(); });
+  $view.querySelector('.prep').addEventListener('change', () => { readPrepFields(m); save(); renderTranscript(); });
 
-  const renderTranscript = () => { $('#transcript').innerHTML = (m.transcript?.paragraphs || []).map((p, i) => paraHtml(m, p, i)).join(''); };
+  const renderTranscript = () => {
+    const lex = lexiconFor(m);
+    $('#transcript').innerHTML = (m.transcript?.paragraphs || []).map((p, i) => paraHtml(m, p, i, lex)).join('');
+    if (!job || job.id !== m.id) renderReview(m, lex, renderTranscript);
+  };
   renderTranscript();
   $('#transcript').addEventListener('click', (e) => {
     const b = e.target.closest('.ts, .flag'); if (!b) return;
@@ -328,7 +355,8 @@ async function viewDetail(id) {
     append: (from) => {
       const host = $('#transcript'); if (!host) return;
       host.querySelectorAll('.para').forEach((el, i) => { if (i >= from) el.remove(); });
-      host.insertAdjacentHTML('beforeend', m.transcript.paragraphs.slice(from).map((p, k) => paraHtml(m, p, from + k)).join(''));
+      const lex = lexiconFor(m);
+    host.insertAdjacentHTML('beforeend', m.transcript.paragraphs.slice(from).map((p, k) => paraHtml(m, p, from + k, lex)).join(''));
     },
     rebuild: renderTranscript,
     done: () => { renderPanel(m); renderActions(m, audio); renderTranscript(); renderMeta(); },
@@ -338,7 +366,53 @@ async function viewDetail(id) {
   cleanup = () => { URL.revokeObjectURL(url); detailUi = null; if (job) job.ui = null; };
 }
 
-const paraHtml = (m, p, i) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${esc(p.text)}</div>${p.flag ? `<button class="flag" data-t="${Math.floor(p.start)}" title="Afspelen vanaf dit punt">${esc(flagText(p))}</button>` : ''}</div></div>`;
+const paraHtml = (m, p, i, lex) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${lex ? markHtml(p.text, findMarks(p.text, lex), esc) : esc(p.text)}</div>${p.flag ? `<button class="flag" data-t="${Math.floor(p.start)}" title="Afspelen vanaf dit punt">${esc(flagText(p))}</button>` : ''}</div></div>`;
+
+// Paneel "Te controleren": waarschuwingen, mogelijke naamfouten en alle bedragen/percentages/data met tijdstip.
+const KIND_GROUPS = [
+  ['warn', 'Waarschuwingen (inhoud kan ontbreken)'],
+  ['naam', 'Namen en begrippen: mogelijk verkeerd verstaan'],
+  ['bedrag', 'Bedragen'], ['percentage', 'Percentages'], ['datum', 'Data en jaartallen'], ['getal', 'Overige getallen'],
+];
+function renderReview(m, lex, rerender) {
+  const host = $('#review'); if (!host) return;
+  const paras = m.transcript?.paragraphs || [];
+  if (!paras.length) { host.hidden = true; return; }
+  const items = Object.fromEntries(KIND_GROUPS.map(([k]) => [k, []]));
+  paras.forEach((p, i) => {
+    if (p.flag) items.warn.push({ i, t: p.start, html: esc(flagText(p)) });
+    for (const mk of findMarks(p.text, lex)) {
+      const ctx = `${esc(p.text.slice(Math.max(0, mk.start - 40), mk.start))}<b>${esc(mk.text)}</b>${esc(p.text.slice(mk.end, mk.end + 40))}`;
+      if (mk.suggestion) items.naam.push({ i, t: p.start, html: `"${esc(mk.text)}" → bedoeld: <b>${esc(mk.suggestion)}</b>?`, mk });
+      else items[mk.kind].push({ i, t: p.start, html: `…${ctx}…` });
+    }
+  });
+  const total = Object.values(items).reduce((a, b) => a + b.length, 0);
+  host.hidden = false;
+  host.innerHTML = `<h3>Te controleren (${total})</h3>
+    <p class="muted small">Luister deze plekken terug: klik op het tijdstip. Bedragen, percentages en data zijn in de tekst geel gemarkeerd, mogelijke naamfouten oranje.</p>
+    ${KIND_GROUPS.filter(([k]) => items[k].length).map(([k, label]) => `
+      <details ${k === 'warn' || k === 'naam' ? 'open' : ''}><summary>${label} (${items[k].length})</summary><ul class="rlist">
+      ${items[k].map((it, n) => `<li><button class="ts" data-t="${Math.floor(it.t)}">${fmtTime(it.t)}</button> <span>${it.html}</span>${it.mk ? ` <button class="link small fix" data-k="${n}">Vervang</button> <button class="link small fixall" data-k="${n}">Vervang overal</button>` : ''}</li>`).join('')}
+      </ul></details>`).join('')}`;
+  host.onclick = async (e) => {
+    const ts = e.target.closest('.ts');
+    if (ts) { const pl = $('#player'); pl.currentTime = Number(ts.dataset.t); pl.play().catch(() => {}); return; }
+    const b = e.target.closest('.fix, .fixall'); if (!b) return;
+    const it = items.naam[Number(b.dataset.k)], { mk } = it;
+    if (b.classList.contains('fix')) {
+      const p = paras[it.i];
+      if (p.text.slice(mk.start, mk.end) === mk.text) { p.text = p.text.slice(0, mk.start) + mk.suggestion + p.text.slice(mk.end); p.edited = true; }
+    } else {
+      const n = replaceAll(paras, mk.text, mk.suggestion);
+      if (confirm(`${n}× vervangen. Onthouden voor volgende gesprekken? Dan komt "${mk.suggestion} = ${mk.text}" in de woordenlijst onder Instellingen.`)) {
+        pref.set('vocab', `${vocabText().replace(/\s*$/, '')}\n${mk.suggestion} = ${mk.text}\n`);
+      }
+    }
+    await store.putMeeting(m);
+    rerender();
+  };
+}
 
 // De inhoud van MediaRecorder-webm heeft geen duur; dit trucje maakt springen naar tijdstempels mogelijk.
 function fixSeekable(a) {
@@ -566,6 +640,8 @@ function openSettings() {
   $('#setRetention').value = String(retentionDays());
   $('#setPrompt').value = draft[cur];
   $('#setAi').value = aiService().key;
+  $('#setVocab').value = vocabText();
+  $('#setVocabReset').onclick = () => { if (confirm('Standaard woordenlijst terugzetten? Je eigen aanvullingen gaan verloren.')) $('#setVocab').value = DEFAULT_VOCAB; };
   $('#setAiUrl').value = pref.get('aiUrl', '');
   const showUrl = () => { $('#setAiUrl').hidden = $('#setAi').value !== 'eigen'; };
   showUrl(); $('#setAi').onchange = showUrl;
@@ -577,6 +653,7 @@ function openSettings() {
     pref.set('name', $('#setName').value.trim());
     pref.set('retention', $('#setRetention').value);
     pref.set('ai', $('#setAi').value);
+    pref.set('vocab', $('#setVocab').value);
     pref.set('aiUrl', $('#setAiUrl').value.trim());
     if (retentionDays()) pref.set('retHintSeen', '1');
   };

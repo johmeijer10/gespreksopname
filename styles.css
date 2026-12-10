@@ -78,3 +78,13 @@ input[type=search], input[type=datetime-local] { font: inherit; padding: 8px 12p
 .warnline { background: #fff4e0; color: #7a4800; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
 @media (prefers-color-scheme: dark) { .flag, .warnline { background: #3a2a10; color: #f0c070; } }
 kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+/* nalezen */
+.mk { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; }
+.mk-fix, .mk-lijkt { background: #ffd8b0; text-decoration: underline dotted; }
+@media (prefers-color-scheme: dark) { .mk { background: #5a4d10; } .mk-fix, .mk-lijkt { background: #6a3d10; } }
+.review details { margin: 6px 0; } .review summary { cursor: pointer; font-weight: 600; }
+.rlist { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; font-size: 14px; }
+.rlist .ts { display: inline; } .link.small { font-size: 13px; padding: 2px 4px; }
+.prep { margin: 8px 0; } .prep summary { cursor: pointer; color: var(--brand); font-weight: 600; }
+textarea { font: inherit; }
+code { font: 13px ui-monospace, monospace; background: var(--line); padding: 0 4px; border-radius: 4px; }
