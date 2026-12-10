@@ -33,6 +33,14 @@
         <option value="90">90 dagen</option>
       </select></label>
     <p class="muted small">Gerekend vanaf het moment dat het gesprek aan de app is toegevoegd. Gesprekken met "Niet automatisch verwijderen" blijven staan. Exporteer wat je wilt bewaren naar het dossier.</p>
+    <label class="field">Samenvatting maken in
+      <select id="setAi">
+        <option value="claude">Claude (claude.ai)</option>
+        <option value="copilot">Microsoft 365 Copilot</option>
+        <option value="eigen">Eigen adres…</option>
+      </select></label>
+    <input id="setAiUrl" type="text" inputmode="url" placeholder="https://…" aria-label="Eigen adres van de AI-dienst" hidden>
+    <p class="muted small">"Maak samenvatting" kopieert de opdracht en opent deze dienst in een nieuw tabblad. Gebruik alleen een zakelijk account waarbij kantoor heeft vastgelegd dat gegevens niet voor training worden gebruikt.</p>
     <label class="field">Samenvattingsopdracht voor
       <select id="setType">
         <option value="schade">Schade</option>
@@ -40,7 +48,7 @@
         <option value="algemeen">Algemeen</option>
       </select></label>
     <textarea id="setPrompt" rows="14" aria-label="Samenvattingsopdracht"></textarea>
-    <p class="muted small">De app zet er automatisch de gegevens van het gesprek (soort, titel, datum, duur, jouw naam) en het transcript onder.</p>
+    <p class="muted small">De app zet er automatisch de vaste regels (niets verzinnen, twijfel onder "Controleren" met tijdstip, eerst vragen stellen, enz.), de gegevens van het gesprek (deelnemers, woordenlijst) en het transcript met tijdstippen onder.</p>
     <p id="setUsage" class="muted small"></p>
     <div class="row">
       <button id="setReset" class="btn ghost" type="button">Standaardtekst terugzetten</button>

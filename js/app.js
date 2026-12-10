@@ -1,9 +1,10 @@
 import * as store from './store.js';
+import { DEFAULT_VOCAB } from './review.js';
 import { Recorder, pickMime } from './recorder.js';
 import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs } from './transcriber.js';
 import {
   TYPES, typeOf, DEFAULT_PROMPTS, LEGACY_PROMPT, fmtTime, fmtDate, fmtDur, clockTime, fileBase, speakerName,
-  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt,
+  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES,
 } from './export.js';
 
 const $view = document.getElementById('view');
@@ -17,6 +18,12 @@ const pref = {
 };
 const promptFor = (type) => pref.get('prompt_' + type, DEFAULT_PROMPTS[type]);
 const retentionDays = () => Number(pref.get('retention', '0')) || 0;
+const aiService = () => {
+  const key = AI_SERVICES[pref.get('ai', 'claude')] ? pref.get('ai', 'claude') : 'claude';
+  return { key, label: AI_SERVICES[key].label, url: key === 'eigen' ? pref.get('aiUrl', '') : AI_SERVICES[key].url };
+};
+const summaryFor = (m) => summaryText(m, promptFor(typeOf(m)), { vocab: vocabText() });
+const vocabText = () => pref.get('vocab', DEFAULT_VOCAB);
 
 let rec = null; // lopende opname {recorder, meeting, ui}
 let job = null; // lopende transcriptie {id, meeting, state, text, pct, ui}
@@ -393,8 +400,9 @@ function renderActions(m, audio) {
   const label = TYPES[typeOf(m)].label.toLowerCase();
   host.innerHTML = `
     ${has ? `<h3>Gebruik de tekst</h3>
-      <button id="cSum" class="btn big">Kopieer voor samenvatting (${label})</button>
-      <p class="muted small">Zet de opdracht voor soort "${TYPES[typeOf(m)].label}" plus het transcript op het klembord. Plak het in Claude of Copilot.</p>
+      <button id="cSum" class="btn big">Maak samenvatting in ${esc(aiService().label)}</button>
+      <div id="sumHelp" class="hint" hidden></div>
+      <p class="muted small">Kopieert de opdracht voor soort "${TYPES[typeOf(m)].label}" met het transcript (inclusief tijdstippen) en opent ${esc(aiService().label)} in een nieuw tabblad. De AI stelt je eerst vragen over onduidelijkheden en maakt daarna het verslag. Andere dienst kiezen: <i>Instellingen</i>.</p>
       <div class="row">
         <button id="cTxt" class="btn">Kopieer transcript</button>
         <button id="docx" class="btn">Word (.docx)</button>
@@ -407,7 +415,17 @@ function renderActions(m, audio) {
     </div>`;
   const base = () => fileBase(m); // titel/datum kunnen intussen gewijzigd zijn
   if (has) {
-    $('#cSum').addEventListener('click', async () => toast((await copyText(summaryText(m, promptFor(typeOf(m))))) ? 'Gekopieerd. Plak het nu in Claude of Copilot.' : 'Kopiëren mislukt'));
+    $('#cSum').addEventListener('click', async () => {
+      const ai = aiService();
+      const ok = await copyText(summaryFor(m));
+      const help = $('#sumHelp');
+      if (!ok) { help.hidden = false; help.innerHTML = '<b>Kopiëren is mislukt.</b> Probeer het opnieuw, of gebruik "Kopieer transcript".'; return; }
+      if (ai.url) { try { window.open(ai.url, '_blank', 'noopener'); } catch { /* geblokkeerd: link hieronder */ } }
+      help.hidden = false;
+      help.innerHTML = ai.url
+        ? `<b>De opdracht staat op het klembord.</b> Ga naar het nieuwe tabblad van ${esc(ai.label)} (niet geopend? <a href="${esc(ai.url)}" target="_blank" rel="noopener">Open ${esc(ai.label)}</a>). Klik in het invoerveld, plak met <kbd>Ctrl</kbd>+<kbd>V</kbd> (Mac: <kbd>⌘</kbd>+<kbd>V</kbd>) en druk op Enter. Beantwoord daarna de vragen van de AI.`
+        : '<b>De opdracht staat op het klembord.</b> Stel onder <i>Instellingen</i> het adres van je AI-dienst in, dan opent die voortaan vanzelf. Plak nu met Ctrl+V in je AI-dienst.';
+    });
     $('#cTxt').addEventListener('click', async () => toast((await copyText(transcriptText(m))) ? 'Transcript gekopieerd' : 'Kopiëren mislukt'));
     $('#docx').addEventListener('click', async () => downloadBlob(await exportDocx(m), `${base()}.docx`));
     $('#txt').addEventListener('click', () => downloadBlob(exportTxt(m), `${base()}.txt`));
@@ -542,6 +560,10 @@ function openSettings() {
   $('#setName').value = pref.get('name', '');
   $('#setRetention').value = String(retentionDays());
   $('#setPrompt').value = draft[cur];
+  $('#setAi').value = aiService().key;
+  $('#setAiUrl').value = pref.get('aiUrl', '');
+  const showUrl = () => { $('#setAiUrl').hidden = $('#setAi').value !== 'eigen'; };
+  showUrl(); $('#setAi').onchange = showUrl;
   $('#setType').onchange = () => { draft[cur] = $('#setPrompt').value; cur = $('#setType').value; $('#setPrompt').value = draft[cur]; };
   $('#setReset').onclick = () => { $('#setPrompt').value = DEFAULT_PROMPTS[cur]; };
   $('#setSave').onclick = () => {
@@ -549,6 +571,8 @@ function openSettings() {
     for (const [k, v] of Object.entries(draft)) pref.set('prompt_' + k, v);
     pref.set('name', $('#setName').value.trim());
     pref.set('retention', $('#setRetention').value);
+    pref.set('ai', $('#setAi').value);
+    pref.set('aiUrl', $('#setAiUrl').value.trim());
     if (retentionDays()) pref.set('retHintSeen', '1');
   };
   store.usage().then((u) => { $('#setUsage').textContent = u ? `Opslag in gebruik: ${mb(u.used)} (modelbestanden meegeteld).` : ''; });
