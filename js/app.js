@@ -109,13 +109,14 @@ async function autoCleanup() {
 async function viewList() {
   await autoCleanup();
   const filter = pref.get('filter', 'alle');
-  const showHint = !retentionDays() && !pref.get('retHintSeen', '');
+  // Bewaartermijn "Nooit" is een AVG-risico: altijd zichtbaar waarschuwen (niet weg te klikken).
+  const showHint = !retentionDays();
   $view.innerHTML = `
     <section class="hero">
       <a class="btn big rec" href="#/opnemen">● Nieuw gesprek opnemen</a>
       <label class="btn ghost">Audiobestanden importeren<input id="imp" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.flac,.aac" multiple hidden></label>
     </section>
-    ${showHint ? `<div class="hint">Tip: stel onder <button class="link" id="hintSet">Instellingen</button> een bewaartermijn in, dan ruimt de app oude gesprekken zelf op. <button class="link" id="hintX">Sluiten</button></div>` : ''}
+    ${showHint ? `<div class="hint warnhint">⚠ <b>Er is geen bewaartermijn ingesteld</b>: gesprekken met klantgegevens blijven dan onbeperkt op dit apparaat staan. Stel onder <button class="link" id="hintSet">Instellingen</button> een termijn in (aanbevolen: 30 dagen).</div>` : ''}
     <div class="toolbar">
       <div class="chips" role="group" aria-label="Filter op soort">
         ${[['alle', 'Alle'], ...Object.entries(TYPES).map(([k, v]) => [k, v.label])].map(([k, l]) => `<button class="fchip ${filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
@@ -128,7 +129,6 @@ async function viewList() {
 
   $('#imp').addEventListener('change', (e) => importFiles([...e.target.files]));
   $('#hintSet')?.addEventListener('click', openSettings);
-  $('#hintX')?.addEventListener('click', () => { pref.set('retHintSeen', '1'); $('.hint').remove(); });
   $view.querySelectorAll('.fchip').forEach((b) => b.addEventListener('click', () => {
     pref.set('filter', b.dataset.f);
     $view.querySelectorAll('.fchip').forEach((x) => x.classList.toggle('on', x === b));
@@ -236,6 +236,7 @@ function viewRecord() {
       <input id="title" type="text" placeholder="bijv. TEM Expertise Dekra en herstelafspraak" autocomplete="off"></label>
     ${prepFields()}
     <label class="check"><input id="consent" type="checkbox"> De gesprekspartner weet van de opname en heeft toestemming gegeven.</label>
+    <p class="muted small">Tip: vraag na het starten nog één keer hardop om toestemming ("Vindt u het goed dat ik dit gesprek opneem?"). Dan staat die ook in de opname.</p>
     <button id="start" class="btn big rec" disabled>● Opname starten</button>
     <p class="muted small">Leg de telefoon of laptop met de microfoon naar de tafel gericht, midden tussen de sprekers. Laat het scherm aan staan tijdens de opname.</p>`;
   const setHint = () => { $('#typeHint').textContent = `💡 ${TYPES[type].hint}`; };
@@ -598,6 +599,15 @@ function renderActions(m, audio) {
       <button id="del" class="btn danger">Verwijderen</button>
     </div>`;
   const base = () => fileBase(m); // titel/datum kunnen intussen gewijzigd zijn
+  // Na een export: herinneren dat de klantgegevens daarna niet in de app (en in Downloads) horen te blijven staan.
+  const afterExport = () => {
+    let box = $('#afterExport');
+    if (!box) { host.insertAdjacentHTML('beforeend', '<div id="afterExport" class="hint"></div>'); box = $('#afterExport'); }
+    box.innerHTML = `<b>Opgeslagen in het klantdossier?</b> Verwijder het gesprek dan uit de app, en ruim ook de map <i>Downloads</i> op (het bestand staat daar nog).
+      <div class="row"><button id="delNow" class="btn danger small">Gesprek nu uit de app verwijderen</button><button id="keepNow" class="btn ghost small">Nog niet</button></div>`;
+    $('#delNow').onclick = () => $('#del').click();
+    $('#keepNow').onclick = () => box.remove();
+  };
   if (has) {
     $('#cSum').addEventListener('click', async () => {
       const ai = aiService();
@@ -611,10 +621,10 @@ function renderActions(m, audio) {
         : '<b>De opdracht staat op het klembord.</b> Stel onder <i>Instellingen</i> het adres van je AI-dienst in, dan opent die voortaan vanzelf. Plak nu met Ctrl+V in je AI-dienst.';
     });
     $('#cTxt').addEventListener('click', async () => toast((await copyText(transcriptText(m))) ? 'Transcript gekopieerd' : 'Kopiëren mislukt'));
-    $('#docx').addEventListener('click', async () => downloadBlob(await exportDocx(m), `${base()}.docx`));
-    $('#txt').addEventListener('click', () => downloadBlob(exportTxt(m), `${base()}.txt`));
+    $('#docx').addEventListener('click', async () => { downloadBlob(await exportDocx(m), `${base()}.docx`); afterExport(); });
+    $('#txt').addEventListener('click', () => { downloadBlob(exportTxt(m), `${base()}.txt`); afterExport(); });
   }
-  $('#aud').addEventListener('click', () => downloadBlob(audio, `${base()}.${audioExt(m.mime)}`));
+  $('#aud').addEventListener('click', () => { downloadBlob(audio, `${base()}.${audioExt(m.mime)}`); afterExport(); });
   $('#share')?.addEventListener('click', async () => {
     const files = [new File([audio], `${base()}.${audioExt(m.mime)}`, { type: audio.type })];
     if (has) files.push(new File([exportTxt(m)], `${base()}.txt`, { type: 'text/plain' }));
@@ -789,6 +799,13 @@ function openSettings() {
 }
 
 // Eenmalig: een aangepaste opdracht uit de eerste versie bewaren als Hypotheek-opdracht.
+// Nieuwe installatie: bewaartermijn standaard 30 dagen. Staan er al gesprekken, dan niets automatisch wijzigen
+// (anders kunnen ze ongemerkt verdwijnen); de lijst toont dan een waarschuwing tot er een termijn is gekozen.
+async function defaultRetention() {
+  if (pref.get('retention', null) != null) return;
+  if (!(await store.listMeetings()).length) pref.set('retention', '30');
+}
+
 function migratePrefs() {
   const old = pref.get('prompt', null);
   if (old == null) return;
@@ -802,6 +819,7 @@ function migratePrefs() {
 (async function init() {
   hasGpu = await detectGpu();
   migratePrefs();
+  await defaultRetention().catch(console.error);
   await store.recoverInterrupted().catch(console.error);
   $('#btnSettings').addEventListener('click', openSettings);
   route();
