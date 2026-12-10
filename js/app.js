@@ -20,6 +20,8 @@ const pref = {
   set(k, v) { try { localStorage.setItem('go_' + k, v); } catch { /* niets */ } },
 };
 const promptFor = (type) => pref.get('prompt_' + type, DEFAULT_PROMPTS[type]);
+// Fries model (experimenteel), geplaatst op Hugging Face. Leeg maken onder Instellingen = uitzetten.
+const FY_MODEL = 'johmeijer10/whisper-small-fy-NL-onnx';
 const retentionDays = () => Number(pref.get('retention', '0')) || 0;
 const aiService = () => {
   const key = AI_SERVICES[pref.get('ai', 'claude')] ? pref.get('ai', 'claude') : 'claude';
@@ -833,7 +835,7 @@ function openSettings() {
   $('#setPrompt').value = draft[cur];
   $('#setAi').value = aiService().key;
   $('#setVocab').value = vocabText();
-  $('#setFy').value = pref.get('fyModel', '');
+  $('#setFy').value = pref.get('fyModel', FY_MODEL);
   $('#setVocabReset').onclick = () => { if (confirm('Standaard woordenlijst terugzetten? Je eigen aanvullingen gaan verloren.')) $('#setVocab').value = DEFAULT_VOCAB; };
   $('#setAiUrl').value = pref.get('aiUrl', '');
   const showUrl = () => { $('#setAiUrl').hidden = $('#setAi').value !== 'eigen'; };
@@ -847,7 +849,7 @@ function openSettings() {
     pref.set('retention', $('#setRetention').value);
     pref.set('ai', $('#setAi').value);
     pref.set('vocab', $('#setVocab').value);
-    pref.set('fyModel', $('#setFy').value.trim()); MODELS.fries.id = pref.get('fyModel', '');
+    pref.set('fyModel', $('#setFy').value.trim()); MODELS.fries.id = pref.get('fyModel', FY_MODEL);
     pref.set('aiUrl', $('#setAiUrl').value.trim());
     if (retentionDays()) pref.set('retHintSeen', '1');
   };
@@ -876,7 +878,7 @@ function migratePrefs() {
 // ---------- start ----------
 (async function init() {
   hasGpu = await detectGpu();
-  MODELS.fries.id = pref.get('fyModel', '');
+  MODELS.fries.id = pref.get('fyModel', FY_MODEL);
   migratePrefs();
   await defaultRetention().catch(console.error);
   await store.recoverInterrupted().catch(console.error);

@@ -33,7 +33,7 @@ Kies onder *Instellingen* hoe lang gesprekken bewaard blijven (14 tot 90 dagen, 
 Er is bewust geen server, dus opnames gaan niet vanzelf van het ene apparaat naar het andere. Op de telefoon: *Audio opslaan* of *Delen…*. Op de laptop: *Audiobestanden importeren*. Bestanden in .wma of .amr kan de browser niet lezen; zet die eerst om naar mp3 of wav.
 
 ## Fries
-De standaardmodellen kennen geen Fries en schrijven het als Nederlands uit. Op voorgelezen Fries gaf dat ruim 90% woordfouten. Er is een **Fries model (experimenteel)** dat op hetzelfde testmateriaal 36% haalde; het moet eenmalig op een eigen Hugging Face-account worden gezet, zie [tools/fries-model](tools/fries-model/README.md). Het is getraind op voorgelezen zinnen: hoe goed het spontane spraak en Nederlandse stukken aankan, laat de **testbank** zien (*Instellingen → Modellen vergelijken*, of `#/test`). Gebruik daarvoor een nagespeeld gesprek met verzonnen gegevens en de juiste uitgeschreven tekst, nooit een klantopname.
+De standaardmodellen kennen geen Fries en schrijven het als Nederlands uit. Op voorgelezen Fries gaf dat ruim 90% woordfouten. Er is een **Fries model (experimenteel)** dat op hetzelfde testmateriaal 36% haalde; het staat op [Hugging Face](https://huggingface.co/johmeijer10/whisper-small-fy-NL-onnx) en is direct te kiezen; zie ook [tools/fries-model](tools/fries-model/README.md). Het is getraind op voorgelezen zinnen: hoe goed het spontane spraak en Nederlandse stukken aankan, laat de **testbank** zien (*Instellingen → Modellen vergelijken*, of `#/test`). Gebruik daarvoor een nagespeeld gesprek met verzonnen gegevens en de juiste uitgeschreven tekst, nooit een klantopname.
 
 Onderzoek naar alternatieven (december 2026): Google, Microsoft Azure en Soniox ondersteunen geen Fries; ElevenLabs en kleinere aanbieders niet aantoonbaar. Het enige systeem dat voor Fries-Nederlands gemengd is gemaakt (Fryske Akademy, raadsvergaderingen) is niet openbaar beschikbaar.
 
@@ -43,7 +43,7 @@ Onderzoek naar alternatieven (december 2026): Google, Microsoft Azure en Soniox 
 | Nauwkeurig: whisper-large-v3-turbo | ± 1,6 GB | WebGPU (Chrome/Edge op laptop met videokaart of recente geïntegreerde GPU) |
 | Standaard: whisper-small | ± 350 MB | werkt overal, trager zonder WebGPU |
 | Snel: whisper-base | ± 150 MB | werkt overal, minder nauwkeurig |
-| Fries (experimenteel): whisper-small-fy-NL | ± 330 MB | eerst zelf plaatsen (zie hierboven) |
+| Fries (experimenteel): whisper-small-fy-NL | ± 330 MB (processor) | werkt overal; experimenteel |
 
 Het uitschrijven gebeurt per spraakstuk en wordt steeds bewaard. Pauzeren en later hervatten kan dus.
 
