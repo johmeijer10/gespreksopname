@@ -1,10 +1,10 @@
 import * as store from './store.js';
 import { DEFAULT_VOCAB } from './review.js';
 import { Recorder, pickMime } from './recorder.js';
-import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs } from './transcriber.js';
+import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops } from './transcriber.js';
 import {
   TYPES, typeOf, DEFAULT_PROMPTS, LEGACY_PROMPT, fmtTime, fmtDate, fmtDur, clockTime, fileBase, speakerName,
-  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES,
+  transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES, flagText,
 } from './export.js';
 
 const $view = document.getElementById('view');
@@ -309,13 +309,14 @@ async function viewDetail(id) {
   const renderTranscript = () => { $('#transcript').innerHTML = (m.transcript?.paragraphs || []).map((p, i) => paraHtml(m, p, i)).join(''); };
   renderTranscript();
   $('#transcript').addEventListener('click', (e) => {
-    const b = e.target.closest('.ts'); if (!b) return;
+    const b = e.target.closest('.ts, .flag'); if (!b) return;
     const p = $('#player'); p.currentTime = Number(b.dataset.t); p.play().catch(() => {});
   });
   let t;
   $('#transcript').addEventListener('input', (e) => {
     const el = e.target.closest('.txt'); if (!el) return;
-    m.transcript.paragraphs[Number(el.dataset.i)].text = el.innerText.trim();
+    const p = m.transcript.paragraphs[Number(el.dataset.i)];
+    p.text = el.innerText.trim(); p.edited = true;
     clearTimeout(t); t = setTimeout(save, 600);
   });
 
@@ -337,7 +338,7 @@ async function viewDetail(id) {
   cleanup = () => { URL.revokeObjectURL(url); detailUi = null; if (job) job.ui = null; };
 }
 
-const paraHtml = (m, p, i) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${esc(p.text)}</div></div></div>`;
+const paraHtml = (m, p, i) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${esc(p.text)}</div>${p.flag ? `<button class="flag" data-t="${Math.floor(p.start)}" title="Afspelen vanaf dit punt">${esc(flagText(p))}</button>` : ''}</div></div>`;
 
 // De inhoud van MediaRecorder-webm heeft geen duur; dit trucje maakt springen naar tijdstempels mogelijk.
 function fixSeekable(a) {
@@ -366,6 +367,7 @@ function renderPanel(m) {
   }
   if (trs?.done) {
     host.innerHTML = `<h3>Uitgeschreven</h3><p class="muted small">Model: ${esc(trs.modelLabel || '')}${trs.split ? ' · sprekers gescheiden via stereokanalen' : m.channelInfo === 'mono' ? ' · mono-opname, sprekers niet te scheiden' : ''}. Klik op een tijdstempel om naar die plek te springen; klik in de tekst om te corrigeren.</p>
+      ${trs.loops ? `<p class="warnline">⚠ ${trs.loops} stuk${trs.loops === 1 ? '' : 'ken'} waar de spraakherkenning bleef hangen of niets verstond. Ze staan geel gemarkeerd; klik erop om die audio te beluisteren.</p>` : ''}
       <div class="row">${trs.split ? '<button id="swap" class="btn ghost small">Wissel sprekers</button>' : ''}<button id="again" class="btn ghost small">Opnieuw uitschrijven…</button></div>`;
     $('#swap')?.addEventListener('click', async () => {
       m.speakerNames = [...(m.speakerNames || ['Medewerker', 'Gesprekspartner'])].reverse();
@@ -499,6 +501,7 @@ async function runJob(m) {
 
     tr.onDownload = (l, t) => upd('loading', `Spraakmodel laden (eerste keer downloaden): ${mb(l)} van ${mb(t)}`, Math.min(90, (l / t) * 100));
     tr.onWarn = (w) => console.warn('model-poging mislukt:', w);
+    tr.onRetry = (from, to) => console.info(`herhaling bij ${fmtTime(from)}–${fmtTime(to)}: opnieuw in kleinere stukken`);
     upd('loading', 'Spraakmodel laden…');
     const device = await tr.load(key, hasGpu);
     checkCancel();
@@ -538,6 +541,8 @@ async function runJob(m) {
         job.ui?.append(from);
       }, progress(0, 100));
     }
+    T.paragraphs = cleanupLoops(T.split ? buildParagraphs(T.segments) : T.paragraphs);
+    T.loops = T.paragraphs.filter((p) => p.flag).length;
     T.done = true;
     await store.putMeeting(m);
     upd('done', 'Klaar', 100);

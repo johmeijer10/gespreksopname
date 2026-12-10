@@ -42,6 +42,7 @@ self.onmessage = async ({ data: m }) => {
         return_timestamps: true,
         chunk_length_s: 30,
         stride_length_s: 5,
+        ...(m.opts || {}), // o.a. max_new_tokens, repetition_penalty, no_repeat_ngram_size (tegen herhalingslussen)
       });
       const chunks = (out.chunks || [{ text: out.text, timestamp: [0, m.seconds] }]).map((c) => ({
         start: c.timestamp?.[0] ?? 0,
