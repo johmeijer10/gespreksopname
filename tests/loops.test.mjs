@@ -68,3 +68,9 @@ test('gemarkeerde stukken worden niet met gewone tekst samengevoegd', () => {
   assert.equal(out.length, 3);
   assert.equal(out[1].flag, 'loop');
 });
+
+test('aangrenzende markeringen met dezelfde tekst worden één markering', () => {
+  const out = cleanupLoops([0, 10, 20].map((t) => ({ start: t, end: t + 10, text: 'ja klopt', flag: 'loop', speaker: 0 })));
+  assert.equal(out.length, 1);
+  assert.deepEqual([out[0].start, out[0].end, out[0].speaker], [0, 30, 0]);
+});

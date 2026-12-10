@@ -2,8 +2,9 @@ import * as store from './store.js';
 import { DEFAULT_VOCAB, prepareLexicon, findMarks, markHtml, replaceAll } from './review.js';
 import { parseTime, encodeWav, trimTranscript } from './trim.js';
 import { Recorder, pickMime } from './recorder.js';
-import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops, speechRegions } from './transcriber.js';
+import { Transcriber, MODELS, modelAvailable, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops, speechRegions } from './transcriber.js';
 import { fillGaps, turnsToRegions } from './diarize.js';
+import { wer } from './testbench.js';
 import {
   TYPES, typeOf, DEFAULT_PROMPTS, LEGACY_PROMPT, fmtTime, fmtDate, fmtDur, clockTime, fileBase, speakerName,
   transcriptText, summaryText, exportTxt, exportDocx, downloadBlob, copyText, audioExt, AI_SERVICES, flagText, participantList,
@@ -44,6 +45,7 @@ async function route() {
   const h = location.hash || '#/';
   if (rec && !h.startsWith('#/opnemen')) { location.hash = '#/opnemen'; return; }
   if (h.startsWith('#/opnemen')) return viewRecord();
+  if (h.startsWith('#/test')) return viewTest();
   const m = h.match(/^#\/gesprek\/(.+)$/);
   if (m) return viewDetail(decodeURIComponent(m[1]));
   return viewList();
@@ -545,7 +547,7 @@ function renderPanel(m) {
   host.innerHTML = `<h3>${partial ? 'Uitschrijven hervatten' : 'Uitschrijven'}</h3>${err}
     <label class="field">Model
       <select id="model"><option value="auto">Automatisch (${hasGpu ? 'nauwkeurigste' : 'standaard'})</option>
-      ${Object.entries(MODELS).filter(([, v]) => hasGpu || !v.gpuOnly).map(([k, v]) => `<option value="${k}" ${pref.get('model', 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
+      ${Object.keys(MODELS).filter((k) => modelAvailable(k, hasGpu)).map((k) => [k, MODELS[k]]).map(([k, v]) => `<option value="${k}" ${pref.get('model', 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
     ${partial ? '' : `<label class="check"><input id="diarize" type="checkbox" ${pref.get('diarize', '1') === '1' ? 'checked' : ''}> Sprekers herkennen op stem (tafelgesprek met één microfoon; kost op de laptop een paar minuten extra)</label>
       <label class="field inline">Aantal sprekers
         <select id="spkCount"><option value="0">Automatisch${speakerCount({ ...m, speakerCount: 0 }) ? ` (${speakerCount({ ...m, speakerCount: 0 })}, volgens deelnemers)` : ''}</option>${[2, 3, 4, 5].map((n) => `<option value="${n}" ${m.speakerCount === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -553,7 +555,7 @@ function renderPanel(m) {
     ${m.channelInfo === 'mono' && !partial ? '<p class="muted small">Eerder vastgesteld: deze opname is mono, dus sprekers scheiden kan hier niet.</p>' : ''}
     ${partial || m.trimmed ? '' : '<p class="hint small">💡 Tip: knip eerst privépraat aan het begin en einde weg (hierboven). Dat scheelt rekentijd en die tekst komt dan nooit in het transcript.</p>'}
     <button id="go" class="btn big">${partial ? 'Hervatten' : 'Uitschrijven starten'}</button>
-    <p class="muted small">De eerste keer wordt het spraakmodel gedownload (daarna offline). Fries wordt als Nederlands uitgeschreven. ${hasGpu ? '' : 'Deze browser heeft geen WebGPU: uitschrijven gaat dan trager; gebruik bij voorkeur Chrome of Edge op de laptop.'}</p>`;
+    <p class="muted small">De eerste keer wordt het spraakmodel gedownload (daarna offline). De standaardmodellen kennen geen Fries en schrijven het als Nederlands uit${MODELS.fries.id ? '; probeer bij veel Fries het Friese model' : ''}. ${hasGpu ? '' : 'Deze browser heeft geen WebGPU: uitschrijven gaat dan trager; gebruik bij voorkeur Chrome of Edge op de laptop.'}</p>`;
   $('#go').addEventListener('click', () => {
     pref.set('model', $('#model').value);
     if ($('#split')) pref.set('split', $('#split').checked ? '1' : '0');
@@ -767,6 +769,60 @@ async function runJob(m) {
   return state;
 }
 
+// ---------- testbank ----------
+// Modellen vergelijken op een testopname met bekende juiste tekst. Er wordt niets opgeslagen.
+function viewTest() {
+  const avail = Object.keys(MODELS).filter((k) => modelAvailable(k, hasGpu));
+  $view.innerHTML = `
+    <a href="#/" class="back">← Alle gesprekken</a>
+    <h2>Testbank: modellen vergelijken</h2>
+    <p class="hint small">⚠ Gebruik <b>geen klantopnames</b>. Neem bijvoorbeeld een nagespeeld gesprek met verzonnen gegevens op, en typ de juiste tekst uit. Er wordt hier niets bewaard.</p>
+    <label class="field">Testopname <input id="tbAudio" type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg"></label>
+    <label class="field">Juiste tekst (plakken of een .txt-bestand kiezen)
+      <textarea id="tbRef" rows="6" placeholder="De volledige, correcte tekst van de testopname"></textarea>
+      <input id="tbRefFile" type="file" accept=".txt,text/plain"></label>
+    <p class="field">Modellen</p>
+    ${avail.map((k) => `<label class="check"><input type="checkbox" class="tbm" value="${k}" checked> ${esc(MODELS[k].label)}</label>`).join('')}
+    ${MODELS.fries.id ? '' : '<p class="muted small">Het Friese model staat er nog niet bij: vul eerst onder <i>Instellingen</i> de Hugging Face-naam in.</p>'}
+    <button id="tbGo" class="btn big">Vergelijken</button>
+    <div id="tbOut"></div>`;
+  $('#tbRefFile').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('#tbRef').value = await f.text(); });
+  $('#tbGo').addEventListener('click', async () => {
+    const file = $('#tbAudio').files[0], ref = $('#tbRef').value.trim();
+    const keys = [...$view.querySelectorAll('.tbm:checked')].map((c) => c.value);
+    if (!file || !ref || !keys.length) { toast('Kies een testopname, vul de juiste tekst in en kies minstens één model.'); return; }
+    if (job && ['loading', 'running'].includes(job.state) || queue.length) { toast('Er wordt nog een gesprek uitgeschreven. Wacht tot dat klaar is of pauzeer het.'); return; }
+    $('#tbGo').disabled = true;
+    const out = $('#tbOut'), rows = [];
+    const show = (status) => {
+      out.innerHTML = `${status ? `<p>${esc(status)}</p>` : ''}<table class="tb"><tr><th>Model</th><th>Woordfouten</th><th>Herhalingen</th><th>Tijd</th></tr>
+        ${rows.map((r) => `<tr><td>${esc(r.label)}</td><td><b>${r.err ? 'mislukt' : `${(r.wer * 100).toFixed(1)}%`}</b></td><td>${r.err ? '' : r.loops}</td><td>${r.err ? esc(r.err) : `${Math.round(r.sec)} s (${r.speed.toFixed(1)}× sneller dan afspelen)`}</td></tr>`).join('')}</table>
+        ${rows.filter((r) => r.text).map((r) => `<details><summary>Uitkomst ${esc(r.label)}</summary><p class="small">${esc(r.text)}</p></details>`).join('')}
+        <p class="muted small">Woordfouten = vervangen + weggelaten + toegevoegde woorden, gedeeld door het aantal juiste woorden (lager is beter). Leestekens en hoofdletters tellen niet mee.</p>`;
+    };
+    try {
+      const dec = await decodeAudio(file);
+      const len = dec.mono.length / 16000;
+      for (const k of keys) {
+        const label = MODELS[k].label.split(':')[0] + ` (${MODELS[k].id.split('/').pop()})`;
+        try {
+          tr.onDownload = (l, t) => show(`${label}: model downloaden ${mb(l)} van ${mb(t)}…`);
+          show(`${label}: model laden…`);
+          const device = await tr.load(k, hasGpu);
+          const t0 = performance.now(), paras = [];
+          await tr.transcribe(dec.mono.slice(), 0, (chunks) => appendParagraphs(paras, chunks),
+            ({ doneSec }) => show(`${label} (${device === 'webgpu' ? 'videokaart' : 'processor'}): ${Math.round((doneSec / len) * 100)}%`));
+          const sec = (performance.now() - t0) / 1000, clean = cleanupLoops(paras);
+          const text = clean.map((p) => p.text).join(' ');
+          rows.push({ label, ...wer(ref, text), loops: clean.filter((p) => p.flag).length, sec, speed: len / sec, text });
+        } catch (e) { console.error(e); rows.push({ label, err: e.message }); }
+        show(rows.length < keys.length ? 'Volgende model…' : 'Klaar.');
+      }
+    } catch (e) { out.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    $('#tbGo').disabled = false;
+  });
+}
+
 // ---------- instellingen ----------
 function openSettings() {
   const dlg = $('#settings');
@@ -777,6 +833,7 @@ function openSettings() {
   $('#setPrompt').value = draft[cur];
   $('#setAi').value = aiService().key;
   $('#setVocab').value = vocabText();
+  $('#setFy').value = pref.get('fyModel', '');
   $('#setVocabReset').onclick = () => { if (confirm('Standaard woordenlijst terugzetten? Je eigen aanvullingen gaan verloren.')) $('#setVocab').value = DEFAULT_VOCAB; };
   $('#setAiUrl').value = pref.get('aiUrl', '');
   const showUrl = () => { $('#setAiUrl').hidden = $('#setAi').value !== 'eigen'; };
@@ -790,6 +847,7 @@ function openSettings() {
     pref.set('retention', $('#setRetention').value);
     pref.set('ai', $('#setAi').value);
     pref.set('vocab', $('#setVocab').value);
+    pref.set('fyModel', $('#setFy').value.trim()); MODELS.fries.id = pref.get('fyModel', '');
     pref.set('aiUrl', $('#setAiUrl').value.trim());
     if (retentionDays()) pref.set('retHintSeen', '1');
   };
@@ -818,6 +876,7 @@ function migratePrefs() {
 // ---------- start ----------
 (async function init() {
   hasGpu = await detectGpu();
+  MODELS.fries.id = pref.get('fyModel', '');
   migratePrefs();
   await defaultRetention().catch(console.error);
   await store.recoverInterrupted().catch(console.error);

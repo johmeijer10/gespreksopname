@@ -79,7 +79,7 @@ self.onmessage = async ({ data: m }) => {
 
     if (m.type === 'run') {
       const out = await asr(m.audio, {
-        language: 'dutch', // Fries wordt zo als Nederlands uitgeschreven
+        language: m.language || 'dutch', // standaardmodellen kennen geen Fries: dan als Nederlands uitgeschreven
         task: 'transcribe',
         return_timestamps: true,
         chunk_length_s: 30,

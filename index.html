@@ -53,6 +53,9 @@
       </select></label>
     <textarea id="setPrompt" rows="14" aria-label="Samenvattingsopdracht"></textarea>
     <p class="muted small">De app zet er automatisch de vaste regels (niets verzinnen, twijfel onder "Controleren" met tijdstip, eerst vragen stellen, enz.), de gegevens van het gesprek (deelnemers, woordenlijst) en het transcript met tijdstippen onder.</p>
+    <label class="field">Fries model (experimenteel): Hugging Face-naam
+      <input id="setFy" type="text" placeholder="bijv. jouwnaam/whisper-small-fy-NL-onnx" autocomplete="off" spellcheck="false"></label>
+    <p class="muted small">Leeg = niet beschikbaar. Zie de README voor het eenmalig plaatsen van het model. <a href="#/test" onclick="this.closest('dialog').close()">Modellen vergelijken (testbank)</a></p>
     <p id="setUsage" class="muted small"></p>
     <div class="row">
       <button id="setReset" class="btn ghost" type="button">Standaardtekst terugzetten</button>

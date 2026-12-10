@@ -22,14 +22,25 @@ export const MODELS = {
     gpu: [GPU_DTYPE],
     wasm: 'q8',
   },
+  // Whisper-small, door Rijgersberg getraind op Fries (Common Voice fy-NL, Apache-2.0), omgezet voor de browser.
+  // Getraind met Whispers Engelse taalkenmerk, daarom language 'english'. Het adres (Hugging Face-naam) staat
+  // onder Instellingen, want het model moet eerst op een eigen Hugging Face-account worden gezet.
+  fries: {
+    id: '',
+    label: 'Fries (experimenteel): whisper-small-fy-NL (eenmalig ± 330 MB)',
+    language: 'english',
+    gpu: [{ encoder_model: 'fp32', decoder_model_merged: 'q4' }],
+    wasm: { encoder_model: 'q8', decoder_model_merged: 'q4' },
+  },
 };
+export const modelAvailable = (key, hasGpu) => !!MODELS[key] && !!MODELS[key].id && (hasGpu || !MODELS[key].gpuOnly);
 
 export async function detectGpu() {
   try { return !!(navigator.gpu && (await navigator.gpu.requestAdapter())); } catch { return false; }
 }
 
 export const pickModel = (choice, hasGpu) => {
-  if (choice && choice !== 'auto' && MODELS[choice] && (hasGpu || !MODELS[choice].gpuOnly)) return choice;
+  if (choice && choice !== 'auto' && modelAvailable(choice, hasGpu)) return choice;
   return hasGpu ? 'turbo' : 'small';
 };
 
@@ -204,7 +215,16 @@ export function cleanupLoops(paragraphs) {
     } else merged.push(...out.slice(i, j));
     i = j;
   }
-  return merged;
+  // Aangrenzende markeringen met dezelfde tekst worden één markering met één tijdvak.
+  const final = [];
+  for (const p of merged) {
+    const last = final[final.length - 1];
+    if (last && last.flag && p.flag === last.flag && normText(p.text) === normText(last.text) && p.start - last.end < 5) {
+      last.end = Math.max(last.end, p.end);
+      if (last.speaker !== p.speaker) last.speaker = -1;
+    } else final.push(p);
+  }
+  return final;
 }
 
 // Spraakstukken samenvoegen tot blokken van max. ~28 s (zoveel past in één Whisper-venster), korte pauzes overbruggen.
@@ -261,13 +281,15 @@ export class Transcriber {
 
   // Laadt het model; is hetzelfde model al geladen (wachtrij), dan direct terug.
   async load(modelKey, hasGpu) {
-    if (this.worker && this.loadedKey === modelKey) return this.device;
+    if (this.worker && this.loadedKey === modelKey && this.loadedId === MODELS[modelKey].id) return this.device;
     if (this.worker) { this.worker.terminate(); this.worker = null; }
     this._spawn();
     const ready = new Promise((resolve, reject) => { this._ready = { resolve, reject }; });
     this.worker.postMessage({ type: 'load', model: MODELS[modelKey].id, attempts: attemptsFor(modelKey, hasGpu) });
     this.device = await ready; // 'webgpu' of 'wasm'
     this.loadedKey = modelKey;
+    this.language = MODELS[modelKey].language || 'dutch';
+    this.loadedId = MODELS[modelKey].id;
     return this.device;
   }
 
@@ -275,7 +297,7 @@ export class Transcriber {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: 'run', id, audio, seconds, opts }, [audio.buffer]);
+      this.worker.postMessage({ type: 'run', id, audio, seconds, opts, language: this.language }, [audio.buffer]);
     }).finally(() => this.pending.delete(id));
   }
 
