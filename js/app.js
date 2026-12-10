@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import { DEFAULT_VOCAB, prepareLexicon, findMarks, markHtml, replaceAll } from './review.js';
+import { parseTime, encodeWav, trimTranscript } from './trim.js';
 import { Recorder, pickMime } from './recorder.js';
 import { Transcriber, MODELS, detectGpu, pickModel, decodeAudio, appendParagraphs, buildParagraphs, cleanupLoops } from './transcriber.js';
 import {
@@ -315,6 +316,7 @@ async function viewDetail(id) {
     <p class="muted small" id="meta"></p>
     <details class="prep" ${m.participants ? '' : 'open'}><summary>Deelnemers en woorden voor dit gesprek</summary>${prepFields(m)}</details>
     <audio id="player" controls preload="metadata" src="${url}"></audio>
+    <details class="panel trim" id="trimBox"></details>
     <section class="panel" id="tpanel"></section>
     <section class="panel review" id="review" hidden></section>
     <section id="transcript"></section>
@@ -349,6 +351,7 @@ async function viewDetail(id) {
 
   renderPanel(m);
   renderActions(m, audio);
+  renderTrim(m);
 
   const ui = {
     status: () => renderPanel(m),
@@ -367,6 +370,56 @@ async function viewDetail(id) {
 }
 
 const paraHtml = (m, p, i, lex) => `<div class="para"><button class="ts" data-t="${Math.floor(p.start)}">${fmtTime(p.start)}</button><div>${p.speaker != null ? `<span class="spk spk${p.speaker}">${esc(speakerName(m, p.speaker))}</span>` : ''}<div class="txt" contenteditable="true" spellcheck="false" data-i="${i}">${lex ? markHtml(p.text, findMarks(p.text, lex), esc) : esc(p.text)}</div>${p.flag ? `<button class="flag" data-t="${Math.floor(p.start)}" title="Afspelen vanaf dit punt">${esc(flagText(p))}</button>` : ''}</div></div>`;
+
+// Begin en einde wegknippen: het deel erbuiten wordt definitief verwijderd uit audio en tekst.
+function renderTrim(m) {
+  const host = $('#trimBox'); if (!host) return;
+  const total = (m.durationMs || 0) / 1000;
+  host.innerHTML = `<summary>Begin en einde wegknippen <span class="muted small">(bijv. privépraat vóór of na het gesprek)</span></summary>
+    <p class="muted small">Zet de speler op het moment waarop het echte gesprek begint en klik op <b>Begin hier</b>. Doe hetzelfde voor het einde. Je kunt ook een tijd intypen, zoals 4:30. Wat erbuiten valt, wordt <b>definitief verwijderd</b> uit de opname en uit de tekst.${m.trimmed ? ` Eerder ingekort op ${esc(fmtDate(m.trimmed.at))}.` : ''}</p>
+    <div class="trimrow">
+      <label>Begin <input id="tFrom" type="text" inputmode="numeric" value="${fmtTime(0)}"></label>
+      <button class="btn ghost small" id="tFromNow" type="button">Begin hier</button>
+      <button class="btn ghost small" id="tPlayFrom" type="button">▶ Beluister begin</button>
+    </div>
+    <div class="trimrow">
+      <label>Einde <input id="tTo" type="text" inputmode="numeric" value="${fmtTime(total)}"></label>
+      <button class="btn ghost small" id="tToNow" type="button">Einde hier</button>
+      <button class="btn ghost small" id="tPlayTo" type="button">▶ Beluister einde</button>
+    </div>
+    <button id="tCut" class="btn danger" type="button">Knippen…</button>
+    <p id="tInfo" class="muted small"></p>`;
+  const pl = $('#player');
+  const at = () => Math.floor(pl.currentTime || 0);
+  $('#tFromNow').onclick = () => { $('#tFrom').value = fmtTime(at()); };
+  $('#tToNow').onclick = () => { $('#tTo').value = fmtTime(at()); };
+  let stopAt = null;
+  pl.addEventListener('timeupdate', () => { if (stopAt != null && pl.currentTime >= stopAt) { pl.pause(); stopAt = null; } });
+  $('#tPlayFrom').onclick = () => { const t = parseTime($('#tFrom').value); if (t >= 0) { stopAt = null; pl.currentTime = t; pl.play().catch(() => {}); } };
+  $('#tPlayTo').onclick = () => { const t = parseTime($('#tTo').value); if (t > 0) { stopAt = t; pl.currentTime = Math.max(0, t - 8); pl.play().catch(() => {}); } };
+  $('#tCut').onclick = async () => {
+    const from = parseTime($('#tFrom').value), to = parseTime($('#tTo').value);
+    if (!(from >= 0) || !(to > from + 5)) { toast('Vul een geldig begin en einde in (einde minstens 5 seconden na het begin).'); return; }
+    if (isBusy(m.id)) { toast('Dit gesprek wordt nog uitgeschreven. Pauzeer eerst.'); return; }
+    if (!confirm(`Alles vóór ${fmtTime(from)} en na ${fmtTime(to)} definitief verwijderen uit de opname en de tekst?\n\nDit kan niet ongedaan worden gemaakt. De opname wordt opnieuw opgeslagen als WAV (± 115 MB per uur).`)) return;
+    $('#tCut').disabled = true; $('#tInfo').textContent = 'Bezig met knippen…';
+    try {
+      const dec = await decodeAudio(await store.getAudio(m.id, m.mime));
+      const SR = 16000, len = dec.mono.length / SR, f = Math.max(0, from), t = Math.min(len, to);
+      if (t - f < 5) throw new Error('het fragment is korter dan 5 seconden');
+      const chans = dec.dual ? dec.channels : [dec.mono];
+      await store.replaceAudio(m.id, encodeWav(chans.map((c) => c.subarray(Math.floor(f * SR), Math.floor(t * SR))), SR));
+      m.mime = 'audio/wav'; m.durationMs = Math.round((t - f) * 1000);
+      m.trimmed = { at: Date.now(), removedStartSec: Math.round(f), removedEndSec: Math.round(len - t) };
+      if (m.transcript) m.transcript = trimTranscript(m.transcript, f, t);
+      await store.putMeeting(m);
+      toast(`Geknipt: ${fmtTime(f)} aan het begin en ${fmtTime(len - t)} aan het einde verwijderd.`, 6000);
+      viewDetail(m.id);
+    } catch (e) {
+      console.error(e); $('#tCut').disabled = false; $('#tInfo').textContent = `Knippen mislukt: ${e.message}`;
+    }
+  };
+}
 
 // Paneel "Te controleren": waarschuwingen, mogelijke naamfouten en alle bedragen/percentages/data met tijdstip.
 const KIND_GROUPS = [
@@ -461,6 +514,7 @@ function renderPanel(m) {
       ${Object.entries(MODELS).filter(([, v]) => hasGpu || !v.gpuOnly).map(([k, v]) => `<option value="${k}" ${pref.get('model', 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
     ${partial ? '' : `<label class="check"><input id="split" type="checkbox" ${pref.get('split', '1') === '1' ? 'checked' : ''}> Sprekers scheiden als de opname stereo is (elke spreker op een eigen kanaal, zoals bij veel telefooncentrales)</label>`}
     ${m.channelInfo === 'mono' && !partial ? '<p class="muted small">Eerder vastgesteld: deze opname is mono, dus sprekers scheiden kan hier niet.</p>' : ''}
+    ${partial || m.trimmed ? '' : '<p class="hint small">💡 Tip: knip eerst privépraat aan het begin en einde weg (hierboven). Dat scheelt rekentijd en die tekst komt dan nooit in het transcript.</p>'}
     <button id="go" class="btn big">${partial ? 'Hervatten' : 'Uitschrijven starten'}</button>
     <p class="muted small">De eerste keer wordt het spraakmodel gedownload (daarna offline). Fries wordt als Nederlands uitgeschreven. ${hasGpu ? '' : 'Deze browser heeft geen WebGPU: uitschrijven gaat dan trager; gebruik bij voorkeur Chrome of Edge op de laptop.'}</p>`;
   $('#go').addEventListener('click', () => {

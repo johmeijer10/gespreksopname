@@ -88,3 +88,8 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .prep { margin: 8px 0; } .prep summary { cursor: pointer; color: var(--brand); font-weight: 600; }
 textarea { font: inherit; }
 code { font: 13px ui-monospace, monospace; background: var(--line); padding: 0 4px; border-radius: 4px; }
+/* knippen */
+.trim summary { cursor: pointer; font-weight: 600; color: var(--brand); }
+.trimrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0; }
+.trimrow label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.trimrow input { width: 110px; font: 15px ui-monospace, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
