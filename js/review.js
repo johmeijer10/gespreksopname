@@ -113,12 +113,12 @@ export function parseVocab(text) {
 }
 
 // ---------- markeren ----------
-const MONTHS = 'januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|jan|feb|mrt|apr|jun|jul|aug|sep|sept|okt|nov|dec';
-const NUMWORD = '(?:een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf|twintig|dertig|veertig|vijftig|zestig|zeventig|tachtig|negentig|honderd|anderhalf|half)';
+const MONTHS = 'januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|jan|feb|mrt|apr|jun|jul|aug|sep|sept|okt|nov|dec|jannewaris|febrewaris|maaie|juny|july|septimber|novimber|desimber';
+const NUMWORD = '(?:een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf|twintig|dertig|veertig|vijftig|zestig|zeventig|tachtig|negentig|honderd|anderhalf|half|ien|twa|trije|fjouwer|fiif|seis|sân|njoggen|tsien|alve|tolve|tweintich|tritich|fjirtich|fyftich|sechstich|santich|tachtich|njoggentich|hûndert)';
 // Volgorde = voorrang bij overlap.
 const NUM_PATTERNS = [
-  ['bedrag', new RegExp(`€\\s?\\d(?:[\\d.,]*\\d)?(?:,-)?(?:\\s?(?:miljoen|duizend|k))?|\\b\\d(?:[\\d.,]*\\d)?\\s?(?:euro|miljoen|duizend|mille|ton|k)\\b|\\b${NUMWORD}\\S*\\s+(?:ton|euro|miljoen)\\b|\\b\\S*(?:honderd|duizend)\\S*\\s+euro\\b`, 'giu')],
-  ['percentage', new RegExp(`\\b\\d+(?:[.,]\\d+)?\\s?(?:%|procent\\b)|\\b${NUMWORD}\\S*(?:\\s+komma\\s+\\S+)?\\s+procent\\b`, 'giu')],
+  ['bedrag', new RegExp(`€\\s?\\d(?:[\\d.,]*\\d)?(?:,-)?(?:\\s?(?:miljoen|duizend|k))?|\\b\\d(?:[\\d.,]*\\d)?\\s?(?:euro|miljoen|duizend|tûzen|mille|ton|k)\\b|\\b${NUMWORD}\\S*\\s+(?:ton|euro|miljoen)\\b|\\b\\S*(?:honderd|duizend|hûndert|tûzen)\\S*\\s+euro\\b`, 'giu')],
+  ['percentage', new RegExp(`\\b\\d+(?:[.,]\\d+)?\\s?(?:%|(?:procent|prosint)\\b)|\\b${NUMWORD}\\S*(?:\\s+komma\\s+\\S+)?\\s+(?:procent|prosint)\\b`, 'giu')],
   ['datum', new RegExp(`\\b\\d{1,2}[-/.]\\d{1,2}(?:[-/.]\\d{2,4})?\\b|\\b\\d{1,2}\\s+(?:${MONTHS})\\b(?:\\s+\\d{4})?|\\b(?:${MONTHS})\\s+\\d{4}\\b|\\b(?:19|20)\\d{2}\\b`, 'giu')],
   ['getal', /\b\d[\d.,]*\d\b|\b\d\b/gu],
 ];

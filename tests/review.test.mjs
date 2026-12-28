@@ -37,3 +37,8 @@ test('vervang overal: hele woorden, hoofdletterongevoelig, en gemarkeerd als gec
   assert.equal(paras[1].text, 'Naar Tresoar, niet het resorts.');
   assert.equal(paras[0].edited, true);
 });
+
+test('Friese bedragen, percentages en data worden ook gemarkeerd', () => {
+  const l = findMarks('It kostet trijehûndert euro, fjouwer prosint op 8 desimber.', prepareLexicon(''));
+  assert.deepEqual(l.map((k) => k.kind), ['bedrag', 'percentage', 'datum']);
+});

@@ -1,5 +1,7 @@
 # Gespreksopname
 
+> **Er is een nieuwe Windows-app** met nauwkeurigere spraakherkenning en een rustiger scherm: zie [desktop](desktop/README.md). Hieronder staat de oudere webversie.
+
 Opnemen en lokaal laten uitschrijven van klantgesprekken (Nederlands en Fries), op laptop en telefoon.
 Alles gebeurt in de browser: audio en tekst verlaten het apparaat niet. Geen account, geen abonnement, geen kosten.
 
