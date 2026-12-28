@@ -129,7 +129,7 @@ function dataBlock(m, { vocab = '' } = {}) {
   if (words.length) lines.push(`Woordenlijst met juiste schrijfwijzen (namen, banken, plaatsen, vaktermen): ${words.join(', ')}`);
   const fixes = vocabFixes(m, vocab);
   if (fixes.length) lines.push(`Bekende verkeerde herkenningen: ${fixes.map((f) => f.wrong.map((w) => `"${w}" is meestal ${f.right}`).join('; ')).join('; ')}`);
-  lines.push('Let op: automatisch uitgeschreven opname, deels in het Fries gevoerd en als Nederlands weergegeven. Woorden, namen, nummers en bedragen kunnen fout zijn. Tijdstippen staan tussen [ ] in de vorm uu:mm:ss.');
+  lines.push(m.taal === 'fy' ? 'Let op: automatisch uitgeschreven Fries gesprek; Nederlandse woorden kunnen in het Fries staan. Schrijf het verslag in het Nederlands. Tijdstippen staan tussen [ ] in de vorm uu:mm:ss.' : m.taal === 'nl' ? 'Let op: automatisch uitgeschreven opname. Woorden, namen, nummers en bedragen kunnen fout zijn. Tijdstippen staan tussen [ ] in de vorm uu:mm:ss.' : 'Let op: automatisch uitgeschreven opname, deels in het Fries gevoerd en als Nederlands weergegeven. Woorden, namen, nummers en bedragen kunnen fout zijn. Tijdstippen staan tussen [ ] in de vorm uu:mm:ss.');
   return lines.join('\n');
 }
 
@@ -158,6 +158,7 @@ export function fixedRules(type) {
 export const summaryText = (m, prompt, opts = {}) =>
   `${prompt.trim()}\n\n${fixedRules(typeOf(m))}\n\n${dataBlock(m, opts)}\n\nTRANSCRIPT:\n${transcriptText(m)}\n`;
 
+const note = (m) => (m.taal ? 'Automatisch uitgeschreven. Kan fouten bevatten; controleer bedragen, namen en data.' : NOTE);
 const NOTE = 'Automatisch uitgeschreven. Friese passages zijn als Nederlands weergegeven. Kan fouten bevatten; controleer bedragen, namen en data.';
 
 function headerLines(m) {
@@ -171,7 +172,7 @@ function headerLines(m) {
 }
 
 export function exportTxt(m) {
-  const text = [m.title, ...headerLines(m), NOTE, '', transcriptText(m)].join('\n');
+  const text = [m.title, ...headerLines(m), note(m), '', transcriptText(m)].join('\n');
   return new Blob([text], { type: 'text/plain;charset=utf-8' });
 }
 
@@ -180,7 +181,7 @@ export async function exportDocx(m) {
   const kids = [
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun(m.title)] }),
     new Paragraph({ children: [new TextRun(headerLines(m).join('   |   '))] }),
-    new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: NOTE, italics: true, size: 18 })] }),
+    new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: note(m), italics: true, size: 18 })] }),
     ...(m.transcript?.paragraphs || []).map((p) => new Paragraph({
       spacing: { after: 160 },
       children: [
