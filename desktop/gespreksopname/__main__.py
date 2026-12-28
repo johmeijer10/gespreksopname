@@ -81,10 +81,16 @@ def main():
 
     def bewaar_als(naam):
         import webview
-        r = venster["w"].create_file_dialog(webview.FileDialog.SAVE, save_filename=naam)
+        soort = "Tekstbestand (*.txt)" if naam.endswith(".txt") else "Geluidsbestand (*.wav)"
+        r = venster["w"].create_file_dialog(webview.FileDialog.SAVE, save_filename=naam, file_types=(soort,))
         return (r if isinstance(r, str) else r[0]) if r else None
 
-    app = maak_app(kern, a.sleutel, None if a.zonder_venster else bewaar_als)
+    def kies_audio():
+        import webview
+        return venster["w"].create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=(
+            "Geluidsopnames (*.mp3;*.wav;*.m4a;*.wma;*.amr;*.ogg;*.opus;*.flac;*.aac;*.webm;*.mp4;*.3gp)", "Alle bestanden (*.*)"))
+
+    app = maak_app(kern, a.sleutel, *(() if a.zonder_venster else (bewaar_als, kies_audio)))
     server = waitress.create_server(app, sockets=[slot], threads=8, max_request_body_size=4 * 1024**3)
     adres = f"http://127.0.0.1:{a.poort}/#sleutel={app.config['SLEUTEL']}"
     if a.zonder_venster:

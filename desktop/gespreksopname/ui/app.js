@@ -1,4 +1,4 @@
-import { TYPES, DEFAULT_PROMPTS, fmtDate, fmtTime, fileBase, summaryText, exportTxt, exportDocx, copyText, speakerName, flagText } from '/js/export.js';
+import { TYPES, copyText, speakerName, flagText } from '/js/export.js';
 import { DEFAULT_VOCAB, parseVocab, prepareLexicon, findMarks, replaceAll } from '/js/review.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -70,7 +70,7 @@ function toonStart() {
   </main>`;
   $('#opnemen').onclick = probeer(startOpname);
   $('#inst').onclick = probeer(toonInstellingen);
-  $('#kies').onclick = () => $('#bestand').click();
+  $('#kies').onclick = probeer(async () => (S.kiezer ? voegToe(await api('kies', {})) : $('#bestand').click()));
   $('#bestand').onchange = probeer(async (e) => { const f = [...e.target.files]; e.target.value = ''; await voegToe(f); });
   $('#zoek').oninput = (e) => { zoek = e.target.value; toonLijst(); };
   vorigeLijst = ''; toonLijst(); toonVoortgang();
@@ -121,7 +121,7 @@ async function vraagGegevens(kop, knop, vast = {}) {
   const vocab = r.data.get('vocab').split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
   const eigen = parseVocab(woordenlijst()).terms.filter((t) => !standaardWoorden.has(t));
   return { title: (r.data.get('title') || '').trim() || std, type: inst.soort, taal: inst.taal, aantal: Number(r.data.get('aantal')), vocab: vocab.join('\n'),
-    hotwords: [...vocab, ...eigen].slice(0, 40), consentAt: Date.now(), employee: inst.naam };
+    hotwords: [...vocab, ...eigen].slice(0, 40), consentAt: Date.now() };
 }
 const standaardWoorden = new Set(parseVocab(DEFAULT_VOCAB).terms);
 
@@ -140,7 +140,7 @@ async function voegToe(bestanden) {
     meld(`${f.name} toevoegen…`);
     const fd = new FormData();
     fd.append('velden', JSON.stringify({ ...v, title: meer ? naam(f) : v.title, createdAt: f.lastModified || Date.now() }));
-    fd.append('bestand', f);
+    if (f.keuze) fd.append('keuze', f.keuze); else fd.append('bestand', f);
     try { await api('bestand', fd); } catch (e) { meld(`${f.name}: ${e.message}`); await new Promise((k) => setTimeout(k, 2500)); }
   }
   $('#melding').classList.remove('zien');
@@ -209,16 +209,16 @@ async function openGesprek(id) {
 }
 function toonGesprek() {
   const klaar = G.status === 'klaar';
-  app.innerHTML = `<header class="kop"><button class="link" id="terug">Alle gesprekken</button><div><button class="knop" id="meer" aria-haspopup="true">Meer</button><button class="knop" id="samen" ${klaar ? '' : 'disabled'}>Samenvatting</button><button class="knop hoofd" id="word" ${klaar ? '' : 'disabled'}>Naar Word</button></div></header>
-  <main class="lezen"><textarea class="titel" id="titel" rows="1" aria-label="Titel">${esc(G.title)}</textarea><p class="stil meta" id="meta"></p><div id="voortgang"></div><div id="tekst"></div></main>
+  app.innerHTML = `<header class="kop"><button class="link" id="terug">Alle gesprekken</button><div><button class="knop" id="meer" aria-haspopup="true">Meer</button><button class="knop" id="opslaan" ${klaar ? '' : 'disabled'}>Opslaan</button><button class="knop hoofd" id="kopie" ${klaar ? '' : 'disabled'}>Kopieer voor Claude</button></div></header>
+  <main class="lezen"><textarea class="titel" id="titel" rows="1" aria-label="Titel">${esc(G.title)}</textarea><p class="stil meta"><span id="meta"></span><br><span id="plaats"></span></p><div id="voortgang"></div><div id="tekst"></div></main>
   <footer class="speelbalk"><button class="speel" id="speel" aria-label="Afspelen"></button><span id="nu" style="font-weight:600">00:00</span><svg class="golf" id="balkgolf" viewBox="0 0 1600 100" preserveAspectRatio="none" aria-hidden="true"></svg><span class="stil">${klok(G.durationMs / 1000)}</span><button class="knop" id="tempo" aria-label="Afspeelsnelheid">1×</button></footer>`;
   $('#terug').onclick = probeer(async () => { await bewaarFocus(); await ververs(); toonStart(); });
   const titel = $('#titel');
   titel.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); titel.blur(); } };
-  titel.onchange = probeer(async () => { G.title = titel.value.replace(/\s+/g, ' ').trim() || 'Gesprek'; titel.value = G.title; await api(`gesprek/${G.id}`, { title: G.title }); });
+  titel.onchange = probeer(async () => { G.title = titel.value.replace(/\s+/g, ' ').trim() || 'Gesprek'; titel.value = G.title; await (bewaring = bewaarGesprek({ title: G.title })); });
   $('#meer').onclick = (e) => { e.stopPropagation(); meerMenu(e.currentTarget); };
-  $('#samen').onclick = probeer(samenvatting);
-  $('#word').onclick = probeer(async () => { await bewaarFocus(); await bewaarAls(`${fileBase(G)}.docx`, await exportDocx(G)); });
+  $('#opslaan').onclick = probeer(() => bewaarAls('tekst'));
+  $('#kopie').onclick = probeer(kopieer);
   if (speler.dataset.id !== G.id || !speler.src) { speler.src = `/api/gesprek/${G.id}/audio?sleutel=${encodeURIComponent(SLEUTEL)}`; speler.dataset.id = G.id; speler.playbackRate = 1; }
   $('#speel').onclick = () => (speler.paused ? speler.play().catch(() => meld('Deze opname kan niet worden afgespeeld.')) : speler.pause());
   $('#balkgolf').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); spring(((e.clientX - r.left) / r.width) * (G.durationMs / 1000), !speler.paused); };
@@ -228,6 +228,10 @@ function toonGesprek() {
 function toonMeta() {
   const n = G.status === 'klaar' ? open().length : 0;
   $('#meta').innerHTML = `${esc(TYPES[G.type]?.label)}, ${TALEN[G.taal]}, ${dag(G.createdAt).toLowerCase()}, ${duur(G.durationMs)}. ${G.status === 'klaar' && alineas().length ? (n ? `<button class="link" id="volgende">Nog ${n} ${n === 1 ? 'plek' : 'plekken'} controleren</button>` : ((G.gecontroleerd || []).length ? 'Alles is gecontroleerd.' : 'Geen bedragen of data gevonden om te controleren.')) : ''}`;
+  const map = (G.tekstpad || '').split(/[\\/]/);
+  $('#plaats').textContent = { goed: `Opgeslagen als ${map.at(-1)} in ${map.at(-2)}.`, weg: 'Het tekstbestand is verplaatst of verwijderd. Verbeteringen komen er niet meer in; klik op Opslaan voor een nieuw bestand.',
+    aangepast: 'Het tekstbestand is buiten de app aangepast en wordt niet meer bijgewerkt. Klik op Opslaan voor een nieuw bestand.', fout: 'Het tekstbestand opslaan lukte niet. Klik op Opslaan en kies zelf een map.' }[G.tekststaat] || '';
+  $('#opslaan').hidden = G.tekststaat === 'goed';
   const v = $('#volgende'); if (v) v.onclick = volgendePlek;
   if (G.status === 'klaar' && G.teControleren !== n) { G.teControleren = n; api(`gesprek/${G.id}`, { teControleren: n }).catch(() => {}); }
 }
@@ -247,7 +251,12 @@ function toonTekst() {
   toonMeta();
 }
 function hertekenAlinea(i) { const el = $(`.al[data-i="${i}"] .txt`); if (el) el.innerHTML = tekstHtml(alineas()[i]); toonMeta(); }
-const bewaarTekst = () => api(`gesprek/${G.id}`, { transcript: G.transcript, gecontroleerd: G.gecontroleerd || [], speakerNames: G.speakerNames });
+async function bewaarGesprek(velden) {
+  const id = G.id, m = await api(`gesprek/${id}`, velden);
+  if (G?.id === id) { Object.assign(G, { tekstpad: m.tekstpad, tekststaat: m.tekststaat }); if (scherm === 'gesprek') toonMeta(); }
+}
+const bewaarTekst = () => (bewaring = bewaarGesprek({ transcript: G.transcript, gecontroleerd: G.gecontroleerd || [], speakerNames: G.speakerNames }));
+let bewaring = null;
 
 $('#app').addEventListener('focusout', probeer(async (e) => {
   if (!e.target.matches?.('.txt') || !G) return;
@@ -257,7 +266,7 @@ $('#app').addEventListener('focusout', probeer(async (e) => {
   if (t) hertekenAlinea(i); else toonTekst();
   await bewaarTekst();
 }));
-async function bewaarFocus() { if (document.activeElement?.matches('.txt, .titel')) { document.activeElement.blur(); await new Promise((k) => setTimeout(k, 60)); } }
+async function bewaarFocus() { if (document.activeElement?.matches('.txt, .titel')) { document.activeElement.blur(); await new Promise((k) => setTimeout(k, 60)); } await bewaring; }
 
 function spring(t, speel = true) { speler.currentTime = Math.max(0, t); if (speel) speler.play().catch(() => {}); volg(); }
 let plek = -1;
@@ -345,11 +354,11 @@ function meerMenu(el) {
   menu(el, [
     ...(G.status === 'klaar' && alineas().length > 1 ? [['Begin of einde wegknippen', async () => meld('Klik met rechts op een tijd links van de tekst om alles ervoor of erna weg te knippen.')]] : []),
     ['Opnieuw uitschrijven', opnieuw],
-    ...(G.status === 'klaar' ? [['Tekst opslaan (.txt)', async () => bewaarAls(`${fileBase(G)}.txt`, exportTxt(G))]] : []),
-    ['Audio opslaan (.wav)', async () => bewaarAls(`${fileBase(G)}.wav`, null, G.id)],
+    ...(G.status === 'klaar' ? [['Tekst ergens anders opslaan', async () => bewaarAls('tekst')]] : []),
+    ['Audio opslaan', async () => bewaarAls('audio')],
     [G.bewaren ? 'Weer automatisch verwijderen' : 'Niet automatisch verwijderen', async () => { G.bewaren = !G.bewaren; await api(`gesprek/${G.id}`, { bewaren: G.bewaren }); meld(G.bewaren ? 'Dit gesprek blijft staan.' : 'De bewaartermijn geldt weer voor dit gesprek.'); }],
     [bezig ? 'Stoppen en verwijderen' : 'Gesprek verwijderen', async () => {
-      if (!(await bevestig('Gesprek verwijderen?', 'De opname en de tekst worden definitief van deze laptop verwijderd.', 'Verwijderen'))) return;
+      if (!(await bevestig('Gesprek verwijderen?', 'De opname en de tekst verdwijnen definitief uit de app. Het tekstbestand en je eigen geluidsbestand in de map blijven staan.', 'Verwijderen'))) return;
       speler.pause(); speler.removeAttribute('src'); speler.load();
       await api(`gesprek/${G.id}`, undefined, 'DELETE'); await ververs(); toonStart(); meld('Gesprek verwijderd.');
     }],
@@ -365,43 +374,34 @@ async function opnieuw() {
   await ververs(); toonGesprek();
 }
 
-// ---------- samenvatting en opslaan ----------
-async function samenvatting() {
+// ---------- kopiëren en opslaan ----------
+async function kopieer() {
   await bewaarFocus();
-  const dienst = new URL(inst.ai).hostname;
-  const tekst = summaryText(G, inst.opdrachten[G.type] || DEFAULT_PROMPTS[G.type], { vocab: woordenlijst() });
-  const r = await vraag(`<h2>Samenvatting</h2><p>De app zet een kant-en-klare opdracht met de hele tekst op het klembord. Plak die in ${esc(dienst)} met Ctrl+V.</p>
-    <p class="fout">De gesprekstekst verlaat dan je laptop. Gebruik alleen een zakelijk account dat kantoor hiervoor heeft goedgekeurd.</p>
-    <details><summary class="stil">Bekijk wat je kopieert</summary><textarea readonly rows="10" style="margin-top:10px">${esc(tekst)}</textarea></details>
-    <div class="onder"><button class="knop" value="nee">Annuleren</button><button class="knop" value="kopie">Alleen kopiëren</button><button class="knop hoofd" value="open">Kopiëren en openen</button></div>`, true);
-  if (!r) return;
+  const { tekst } = await api(`gesprek/${G.id}/tekst`);
   if (!(await copyText(tekst))) throw new Error('Kopiëren lukte niet.');
-  if (r.knop === 'open') await api('open-ai', {});
-  meld('Gekopieerd. Plak met Ctrl+V.');
+  meld('Gekopieerd. Plak in Claude met Ctrl+V.');
 }
-async function bewaarAls(naam, blob, audioId) {
-  const r = await api(`bewaar?naam=${encodeURIComponent(naam)}${audioId ? `&audio=${audioId}` : ''}`, blob || new Blob([]));
-  if (r instanceof Blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(r); a.download = naam; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
-  else if (r.pad) meld(`Opgeslagen: ${r.pad}`);
+async function bewaarAls(wat) {
+  await bewaarFocus();
+  const id = G.id, r = await api(`gesprek/${id}/bewaar/${wat}`, {});
+  if (r instanceof Blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(r); a.download = wat === 'audio' ? 'gesprek.wav' : 'gesprek.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); return; }
+  if (!r.pad) return;
+  meld(`Opgeslagen: ${r.pad}`);
+  if (wat === 'tekst' && G?.id === id) { G = await api(`gesprek/${id}`); toonMeta(); }
 }
 
 // ---------- instellingen ----------
 async function toonInstellingen() {
   inst = await api('instellingen');
-  const p = Object.fromEntries(Object.keys(TYPES).map((t) => [t, inst.opdrachten[t] || DEFAULT_PROMPTS[t]]));
   const r = await vraag(`<h2>Instellingen</h2>
-    <label>Je naam<input type="text" name="naam" id="i-naam" value="${esc(inst.naam)}"><span class="uitleg">Komt in het Word-bestand.</span></label>
     <label>Microfoon<select name="microfoon" id="i-mic"><option value="">Standaardmicrofoon van Windows</option>${inst.microfoons.map((m) => `<option ${m === inst.microfoon ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
     <label>Gesprekken automatisch verwijderen<select name="bewaardagen" id="i-dagen">${[[14, 'Na 14 dagen'], [30, 'Na 30 dagen'], [60, 'Na 60 dagen'], [90, 'Na 90 dagen'], [0, 'Nooit']].map(([d, t]) => `<option value="${d}" ${d === inst.bewaardagen ? 'selected' : ''}>${t}</option>`).join('')}</select><span class="uitleg">Gerekend vanaf het moment van opnemen of toevoegen.</span></label>
     <label>Woordenlijst<textarea name="woordenlijst" id="i-woorden" rows="7" spellcheck="false">${esc(woordenlijst())}</textarea><span class="uitleg">Eén naam of vakterm per regel. Vaak verkeerd verstaan? Schrijf dan bijvoorbeeld: Tresoar = het resort</span></label>
-    <label>Samenvatting openen in<input type="url" name="ai" id="i-ai" value="${esc(inst.ai)}" required pattern="https://.*"></label>
-    <details><summary><b>Samenvattingsopdrachten</b></summary>${Object.keys(TYPES).map((t) => `<label style="margin-top:12px">${TYPES[t].label}<textarea name="p-${t}" id="i-p-${t}" rows="8">${esc(p[t])}</textarea></label>`).join('')}</details>
-    <p class="uitleg">Alles staat op deze laptop, onversleuteld, in ${esc(inst.map)}. Laat BitLocker aanstaan. Versie ${esc(S.versie)}.</p>
+    <p class="uitleg">Alles staat op deze laptop, onversleuteld, in ${esc(inst.map)}. Laat BitLocker aanstaan. Tekstbestanden naast je opnames blijven staan, ook na het automatisch verwijderen. Versie ${esc(S.versie)}.</p>
     <div class="onder"><button class="knop" value="nee" formnovalidate>Annuleren</button><button class="knop hoofd" value="ja">Opslaan</button></div>`, true);
   if (!r) return;
   const d = r.data, w = d.get('woordenlijst').replace(/\r\n/g, '\n'), dagen = Number(d.get('bewaardagen'));
-  const opdrachten = {}; for (const t of Object.keys(TYPES)) { const x = d.get(`p-${t}`).replace(/\r\n/g, '\n'); if (x.trim() && x !== DEFAULT_PROMPTS[t]) opdrachten[t] = x; }
-  inst = await api('instellingen', { naam: d.get('naam').trim(), microfoon: d.get('microfoon'), bewaardagen: dagen, ai: d.get('ai'), opdrachten, woordenlijst: w === DEFAULT_VOCAB ? null : w });
+  inst = await api('instellingen', { microfoon: d.get('microfoon'), bewaardagen: dagen, woordenlijst: w === DEFAULT_VOCAB ? null : w });
   meld('Instellingen opgeslagen.');
 }
 

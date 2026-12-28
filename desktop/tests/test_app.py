@@ -121,3 +121,76 @@ def test_stereo_telefoonopname():
     st = np.zeros((2, 16000 * 4), "float32")
     st[0, :32000], st[1, 32000:] = TOON[:32000], TOON[32000:]
     assert [k for *_, k in sprekers_uit_kanalen(st)] == [0, 1]
+
+
+@pytest.fixture
+def venster(kern, tmp_path):
+    """App met nagemaakte Windows-vensters. Geeft (client, map met dijkstra.mp3)."""
+    m = tmp_path / "Inbox schade"
+    m.mkdir()
+    geluid.schrijf_wav(m / "dijkstra.wav", TOON)
+    c = maak_app(kern, "s", lambda naam: str(m / naam)[:-4], lambda: [str(m / "dijkstra.wav")]).test_client()
+    c.environ_base.update({"HTTP_X_SLEUTEL": "s", "HTTP_HOST": "127.0.0.1"})
+    return c, m
+
+
+def kies(c, kern, **v):
+    k = c.post("/api/kies", json={}).json[0]
+    r = c.post("/api/bestand", data={"keuze": k["keuze"], "velden": json.dumps({"title": "dijkstra", "type": "schade", "consentAt": 1, **v})})
+    assert r.status_code == 200, r.json
+    assert c.post("/api/bestand", data={"keuze": k["keuze"], "velden": '{"consentAt":1}'}).status_code == 400  # nummer werkt één keer
+    wacht_op(kern, r.json["id"])
+    for _ in range(50):
+        m = kern.opslag.lees(r.json["id"])
+        if m.get("tekststaat"):
+            return m
+        time.sleep(0.05)
+    raise AssertionError(m)
+
+
+def test_tekstbestand_komt_naast_de_opname_en_blijft_actueel(venster, kern):
+    c, m = venster
+    g = kies(c, kern)
+    pad = m / (g["tekstpad"].replace("\\", "/").rsplit("/", 1)[1])
+    assert pad.exists() and pad.name.endswith(" dijkstra.txt")
+    t = pad.read_text(encoding="utf-8-sig")
+    assert t.startswith("dijkstra\nDatum: ") and "Soort gesprek: Schade" in t and "[00:00:02] Spreker 2: Zin 2. Zin 3." in t
+    c.post(f"/api/gesprek/{g['id']}", json={"speakerNames": ["Johannes", "Klant"]})
+    assert "Klant: Zin 2." in pad.read_text(encoding="utf-8-sig")
+    assert c.get(f"/api/gesprek/{g['id']}/tekst").json["tekst"] == pad.read_text(encoding="utf-8-sig")
+
+
+def test_bestaand_aangepast_of_verplaatst_bestand_blijft_ongemoeid(venster, kern):
+    c, m = venster
+    een, twee = kies(c, kern), kies(c, kern)
+    assert twee["tekstpad"].endswith(" dijkstra (2).txt")
+    from pathlib import Path
+    a, b = Path(een["tekstpad"]), Path(twee["tekstpad"])
+    a.write_text("eigen notitie")
+    b.rename(m / "klant.txt")
+    assert c.post(f"/api/gesprek/{een['id']}", json={"title": "x"}).json["tekststaat"] == "aangepast"
+    assert a.read_text() == "eigen notitie"
+    assert c.post(f"/api/gesprek/{twee['id']}", json={"title": "x"}).json["tekststaat"] == "weg"
+    assert not b.exists()
+
+
+def test_opslaan_vult_txt_aan_en_koppelt_het_bestand(venster, kern, tmp_path):
+    c, m = venster
+    id_ = voeg_toe(c, tmp_path)
+    wacht_op(kern, id_)
+    pad = c.post(f"/api/gesprek/{id_}/bewaar/tekst", json={}).json["pad"]
+    assert pad.endswith(" Proef.txt")
+    c.post(f"/api/gesprek/{id_}", json={"title": "Nieuwe titel"})
+    assert open(pad, encoding="utf-8-sig").read().startswith("Nieuwe titel\n")
+    assert c.post(f"/api/gesprek/{id_}/bewaar/audio", json={}).json["pad"].endswith(".wav")
+
+
+def test_bestandstypen_zijn_geldig_voor_het_windows_venster():
+    import re
+    from pathlib import Path
+    from webview.util import parse_file_type
+    bron = (Path(__file__).parents[1] / "gespreksopname" / "__main__.py").read_text(encoding="utf-8")
+    soorten = re.findall(r'"([^"]+ \(\*[^"]+\))"', bron)
+    assert len(soorten) == 4
+    for s in soorten:
+        parse_file_type(s)

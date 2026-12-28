@@ -7,6 +7,7 @@ from . import geluid
 from .herkennen import Herkenner, hernummer, maak_alineas, sprekers_uit_kanalen
 from .modellen import Modellen
 from .opslag import Opslag
+from .tekst import werk_bestand_bij
 
 
 class Gestopt(Exception):
@@ -83,6 +84,13 @@ class Kern:
         return m
 
     # ---------- bewerken ----------
+    def ververs_tekst(self, id_):
+        """Houdt het tekstbestand naast de opname gelijk met de app."""
+        with self.opslag.slot:
+            m = self.opslag.lees(id_)
+            nieuw = werk_bestand_bij(m) if m["status"] == "klaar" and m["transcript"]["paragraphs"] else {}
+            return self.opslag.wijzig(id_, **nieuw) if any(m.get(k) != v for k, v in nieuw.items()) else m
+
     def opnieuw(self, id_, **velden):
         self._annuleer_en_wacht(id_)
         m = self.opslag.wijzig(id_, status="wacht", fout=None, transcript={"paragraphs": []}, speakerNames=[], gecontroleerd=[],
@@ -112,11 +120,12 @@ class Kern:
               for p in m["transcript"]["paragraphs"] if p["end"] > van and p["start"] < tot]
         kan = [[max(0, a - van), min(tot, b) - van, k] for a, b, k in m.get("kanalen") or [] if b > van and a < tot]
         geluid.schrijf_wav(self.opslag.audio(id_), rest)
-        return self.opslag.wijzig(
+        self.opslag.wijzig(
             id_, transcript={**m["transcript"], "paragraphs": al}, golf=geluid.golfvorm(rest),
             durationMs=int(len(rest) / geluid.SR * 1000), trimmed={"at": int(time.time() * 1000)},
             markeringen=[round(t - van, 1) for t in m["markeringen"] if van <= t <= tot],
             **({"kanalen": kan} if m.get("kanalen") else {}))
+        return self.ververs_tekst(id_)
 
     # ---------- wachtrij ----------
     def _annuleer_en_wacht(self, id_):
@@ -188,7 +197,9 @@ class Kern:
         al = maak_alineas(stukken, beurten)
         if info.get("diarized"):
             hernummer(al)
-        self.opslag.wijzig(id_, status="klaar", transcript={"paragraphs": al, **info}, rekentijd=round(time.time() - t0))
+        with self.opslag.slot:  # samen, zodat het scherm nooit 'klaar' zonder tekstbestand ziet
+            self.opslag.wijzig(id_, status="klaar", transcript={"paragraphs": al, **info}, rekentijd=round(time.time() - t0))
+            self.ververs_tekst(id_)
 
     def sluit(self):
         if self.opname:

@@ -9,6 +9,11 @@ Neemt gesprekken op met de laptop en schrijft ze uit in het Nederlands of Fries.
 
 Bij het eerste gesprek haalt de app eenmalig het spraakmodel op: ongeveer 1,6 GB per taal. Daarna werkt alles zonder internet.
 
+## Van opname naar Claude
+1. Klik op **kies een bestand** en kies de opname. Zodra het uitschrijven klaar is, staat er een tekstbestand naast, bijvoorbeeld `2026-12-28 dijkstra.txt`. Sleep je een bestand in het venster, dan weet de app de map niet; klik dan op **Opslaan**.
+2. Verbeter je iets in de app, dan wordt het tekstbestand bijgewerkt. Verplaats je het bestand of pas je het zelf aan, dan blijft de app ervan af.
+3. **Kopieer voor Claude** zet titel, datum, soort, duur en de hele tekst op het klembord.
+
 ## Hoe het werkt
 | Onderdeel | Keuze |
 |---|---|
@@ -17,7 +22,7 @@ Bij het eerste gesprek haalt de app eenmalig het spraakmodel op: ongeveer 1,6 GB
 | Sprekers | [pyannote-segmentation-3.0](https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0) (MIT) en CAM++ van 3D-Speaker (Apache-2.0), via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) |
 | Venster | [pywebview](https://pywebview.flowrl.com/) met WebView2 van Windows 11; lettertype Figtree (OFL) |
 
-De naleescontrole, woordenlijst en Word-export (`js/review.js`, `js/export.js`) worden gedeeld met de webversie.
+De naleescontrole en woordenlijst (`js/review.js`, `js/export.js`) worden gedeeld met de webversie.
 
 ## Gemeten
 Woordfouten zonder leestekens, december 2026, op kleine proeven:
@@ -32,7 +37,9 @@ Bij Fries zit een groot deel van de fouten in weggelaten "ja" en "oh ja". Het Fr
 ## Privacy
 - Gesprekken staan **onversleuteld** in `%LOCALAPPDATA%\Gespreksopname\gesprekken`. Laat BitLocker aanstaan.
 - Ze worden standaard na 30 dagen verwijderd (*Instellingen*).
-- Alleen de modellen komen van internet (huggingface.co). *Samenvatting* zet de tekst op het klembord; pas als jij die ergens plakt, verlaat hij de laptop.
+- Alleen de modellen komen van internet (huggingface.co).
+- Het tekstbestand staat in de map van de opname. Synchroniseert die map met OneDrive, dan gaat de tekst daarin mee. Het wordt niet automatisch verwijderd.
+- Wat je in Claude plakt, verlaat de laptop. Gebruik daarvoor een account dat kantoor heeft goedgekeurd.
 - Verwijder je de app, dan blijven de gesprekken staan. Verwijder die eerst in de app.
 
 ## Ontwikkelen

@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all
 
 data = [("gespreksopname/ui", "ui"), ("gespreksopname/revisies.json", "gespreksopname"),
-        ("../js/export.js", "js"), ("../js/review.js", "js"), ("../vendor/docx.umd.js", "vendor")]
+        ("../js/export.js", "js"), ("../js/review.js", "js")]
 bin_, verborgen = [], []
 for pakket in ("faster_whisper", "ctranslate2", "sherpa_onnx", "sherpa_onnx_core", "webview", "av"):
     try:

@@ -5,13 +5,12 @@ import re
 import secrets
 import sys
 import tempfile
-import webbrowser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote
 
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 
-from . import __version__, geluid
+from . import __version__, geluid, tekst
 
 HIER = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 UI = HIER / "ui"
@@ -20,7 +19,8 @@ VELDEN = {"title", "type", "participants", "vocab", "speakerNames", "transcript"
 START = {"title", "type", "taal", "aantal", "participants", "vocab", "hotwords", "consentAt", "createdAt", "employee"}
 
 
-def maak_app(kern, sleutel=None, bewaar_als=None):
+def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
+    gekozen = {}  # nummer -> pad; het venster krijgt alleen nummers, zodat het geen willekeurige bestanden kan opvragen
     app = Flask(__name__, static_folder=None)
     app.config["SLEUTEL"] = sleutel or secrets.token_urlsafe(24)
 
@@ -67,7 +67,7 @@ def maak_app(kern, sleutel=None, bewaar_als=None):
     def status():
         o = kern.opname
         return jsonify(
-            versie=__version__, bezig=kern.bezig, download=kern.modellen.bezig,
+            versie=__version__, kiezer=kies_audio is not None, bezig=kern.bezig, download=kern.modellen.bezig,
             modellen={n: kern.modellen.aanwezig(n) for n in ("nl", "fy")},
             opname=o and {"id": kern.opname_id, "sec": round(o.seconden, 1), "niveau": o.niveau, "pauze": o.gepauzeerd,
                           "stil": round(geluid.time.time() - o.stil_sinds), "fout": o.fout or (None if o.leeft() else "De microfoon is weggevallen. Stop de opname; wat er is, blijft bewaard.")},
@@ -77,10 +77,7 @@ def maak_app(kern, sleutel=None, bewaar_als=None):
     @app.route("/api/instellingen", methods=["GET", "POST"])
     def instellingen():
         if request.method == "POST":
-            nieuw = request.get_json()
-            if urlparse(nieuw.get("ai", "https://x.nl")).scheme != "https":
-                raise ValueError("Het adres van de AI-dienst moet met https:// beginnen.")
-            kern.opslag.zet_instellingen(nieuw)
+            kern.opslag.zet_instellingen(request.get_json())
         return jsonify({**kern.opslag.instellingen(), "microfoons": geluid.microfoons(), "map": str(kern.opslag.basis)})
 
     @app.post("/api/opname/<wat>")
@@ -102,21 +99,38 @@ def maak_app(kern, sleutel=None, bewaar_als=None):
             abort(404)
         return jsonify(ok=True)
 
+    @app.post("/api/kies")
+    def kies():
+        uit = []
+        for pad in kies_audio() or []:
+            nr = secrets.token_hex(8)
+            gekozen[nr] = Path(pad)
+            uit.append({"keuze": nr, "name": Path(pad).name, "lastModified": int(os.path.getmtime(pad) * 1000)})
+        return jsonify(uit)
+
+    def lees_in(pad, **v):
+        try:
+            return jsonify(kern.voeg_toe(pad, **v))
+        except (ValueError, OSError) as e:
+            raise ValueError(f"Dit bestand is niet te lezen als audio ({type(e).__name__}).") from e
+
     @app.post("/api/bestand")
     def bestand():
         import json
         v = {k: x for k, x in json.loads(request.form["velden"]).items() if k in START}
         if not v.get("consentAt"):
             raise ValueError("Bevestig eerst dat er toestemming is voor de opname.")
+        if request.form.get("keuze"):
+            pad = gekozen.pop(request.form["keuze"], None)
+            if pad is None:
+                raise ValueError("Kies het bestand opnieuw.")
+            return lees_in(pad, bronmap=str(pad.parent), **v)
         f = request.files["bestand"]
         fd, pad = tempfile.mkstemp(suffix=Path(f.filename or "").suffix[:8], dir=kern.opslag.basis)
         os.close(fd)
         try:
             f.save(pad)
-            try:
-                return jsonify(kern.voeg_toe(pad, **v))
-            except (ValueError, OSError) as e:
-                raise ValueError(f"Dit bestand is niet te lezen als audio ({type(e).__name__}).") from e
+            return lees_in(pad, **v)
         finally:
             os.unlink(pad)
 
@@ -129,7 +143,9 @@ def maak_app(kern, sleutel=None, bewaar_als=None):
             v = {k: x for k, x in request.get_json().items() if k in VELDEN | {"teControleren"}}
             if "transcript" in v and kern.opslag.lees(id_)["status"] != "klaar":
                 raise RuntimeError("De tekst is nog niet klaar.")
-            return jsonify(kern.opslag.wijzig(id_, **v))
+            kern.opslag.wijzig(id_, **v)
+            if v.keys() & {"title", "transcript", "speakerNames"}:
+                return jsonify(kern.ververs_tekst(id_))
         return jsonify(kern.opslag.lees(id_))
 
     @app.post("/api/gesprek/<id_>/opnieuw")
@@ -146,23 +162,27 @@ def maak_app(kern, sleutel=None, bewaar_als=None):
     def audio(id_):
         return send_file(kern.opslag.audio(id_), mimetype="audio/wav", conditional=True)
 
-    @app.post("/api/bewaar")
-    def bewaar():
-        """Slaat een export op via het gewone Windows-venster 'Opslaan als'."""
-        naam = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", request.args["naam"]).strip() or "gesprek"
-        id_ = request.args.get("audio")
-        data = kern.opslag.audio(id_).read_bytes() if id_ else request.get_data()
-        if bewaar_als is None:
-            return Response(data, mimetype="application/octet-stream")
+    @app.get("/api/gesprek/<id_>/tekst")
+    def als_tekst(id_):
+        return jsonify(tekst=tekst.maak_tekst(kern.opslag.lees(id_)))
+
+    @app.post("/api/gesprek/<id_>/bewaar/<wat>")
+    def bewaar(id_, wat):
+        """Slaat op via het gewone Windows-venster 'Opslaan als', met naam en bestandstype al ingevuld."""
+        m = kern.opslag.lees(id_)
+        ext = {"tekst": ".txt", "audio": ".wav"}[wat]
+        naam = str(Path(tekst.bestandsnaam(m)).with_suffix("")) + ext
+        if bewaar_als is None:  # zonder venster: gewone download
+            data = tekst.maak_tekst(m).encode() if wat == "tekst" else kern.opslag.audio(id_).read_bytes()
+            return Response(data, mimetype="application/octet-stream", headers={"X-Naam": quote(naam)})
         pad = bewaar_als(naam)
         if not pad:
             return jsonify(pad=None)
-        Path(pad).write_bytes(data)
-        return jsonify(pad=str(pad))
-
-    @app.post("/api/open-ai")
-    def open_ai():
-        webbrowser.open(kern.opslag.instellingen()["ai"])
-        return jsonify(ok=True)
+        pad = str(pad) if str(pad).lower().endswith(ext) else f"{pad}{ext}"
+        if wat == "audio":
+            Path(pad).write_bytes(kern.opslag.audio(id_).read_bytes())
+        else:
+            kern.opslag.wijzig(id_, **tekst.bewaar_als(m, pad))
+        return jsonify(pad=pad)
 
     return app
