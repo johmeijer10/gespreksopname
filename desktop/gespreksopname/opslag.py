@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-STANDAARD = {"naam": "", "bewaardagen": 30, "microfoon": "", "woordenlijst": None, "taal": "nl", "soort": "schade"}
+STANDAARD = {"naam": "", "bewaardagen": 30, "microfoon": "", "woordenlijst": None, "taal": "nl"}
 
 
 def _schrijf(pad, data):
@@ -45,7 +45,7 @@ class Opslag:
     def nieuw(self, **velden):
         id_ = uuid.uuid4().hex
         nu = int(time.time() * 1000)
-        m = {"id": id_, "title": "", "type": "algemeen", "taal": "nl", "createdAt": nu, "toegevoegd": nu, "durationMs": 0,
+        m = {"id": id_, "title": "", "taal": "nl", "createdAt": nu, "toegevoegd": nu, "durationMs": 0,
              "status": "wacht", "aantal": 2, "participants": "", "vocab": "", "hotwords": [], "consentAt": None,
              "bewaren": False, "transcript": {"paragraphs": []}, "speakerNames": [], "markeringen": [], **velden}
         with self.slot:

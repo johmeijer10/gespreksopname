@@ -4,7 +4,6 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-SOORTEN = {"schade": "Schade", "hypotheek": "Hypotheek", "algemeen": "Algemeen"}
 MAANDEN = "januari februari maart april mei juni juli augustus september oktober november december".split()
 
 
@@ -24,7 +23,7 @@ def maak_tekst(m):
     d = datetime.fromtimestamp(m["createdAt"] / 1000)
     minuten = max(1, round(m["durationMs"] / 60000))
     regels = [m["title"], f"Datum: {d.day} {MAANDEN[d.month - 1]} {d.year}, {d:%H:%M}",
-              f"Soort gesprek: {SOORTEN.get(m['type'], 'Algemeen')}", f"Duur: {minuten} {'minuut' if minuten == 1 else 'minuten'}", ""]
+              f"Duur: {minuten} {'minuut' if minuten == 1 else 'minuten'}", ""]
     for p in m["transcript"]["paragraphs"]:
         wie = f"{spreker(m, p['speaker'])}: " if p.get("speaker") is not None else ""
         vlag = f" [Onduidelijk: audio {_tijd(p['start'])} tot {_tijd(p['end'])} nalezen]" if p.get("flag") else ""

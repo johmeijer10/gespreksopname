@@ -2,7 +2,7 @@
 [Setup]
 AppId={{6B0E8C1E-6B7F-4D0E-9E5C-2F7C2B1B7A41}
 AppName=Gespreksopname
-AppVersion=0.2.0
+AppVersion=0.2.1
 DefaultDirName={localappdata}\Programs\Gespreksopname
 DisableProgramGroupPage=yes
 DisableDirPage=yes

@@ -15,8 +15,8 @@ from . import __version__, geluid, tekst
 HIER = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 UI = HIER / "ui"
 GEDEELD = HIER if hasattr(sys, "_MEIPASS") else HIER.parent.parent  # js/ en vendor/ van de webversie
-VELDEN = {"title", "type", "participants", "vocab", "speakerNames", "transcript", "bewaren", "gecontroleerd", "createdAt"}
-START = {"title", "type", "taal", "aantal", "participants", "vocab", "hotwords", "consentAt", "createdAt", "employee"}
+VELDEN = {"title", "participants", "vocab", "speakerNames", "transcript", "bewaren", "gecontroleerd", "createdAt"}
+START = {"title", "taal", "aantal", "participants", "vocab", "hotwords", "consentAt", "createdAt", "employee"}
 
 
 def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
@@ -71,7 +71,7 @@ def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
             modellen={n: kern.modellen.aanwezig(n) for n in ("nl", "fy")},
             opname=o and {"id": kern.opname_id, "sec": round(o.seconden, 1), "niveau": o.niveau, "pauze": o.gepauzeerd,
                           "stil": round(geluid.time.time() - o.stil_sinds), "fout": o.fout or (None if o.leeft() else "De microfoon is weggevallen. Stop de opname; wat er is, blijft bewaard.")},
-            gesprekken=[{k: m.get(k) for k in ("id", "title", "type", "taal", "createdAt", "toegevoegd", "durationMs", "status", "fout", "bewaren", "teControleren")}
+            gesprekken=[{k: m.get(k) for k in ("id", "title", "taal", "createdAt", "toegevoegd", "durationMs", "status", "fout", "bewaren", "teControleren")}
                         for m in kern.opslag.alle()])
 
     @app.route("/api/instellingen", methods=["GET", "POST"])

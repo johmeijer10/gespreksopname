@@ -12,7 +12,7 @@ Bij het eerste gesprek haalt de app eenmalig het spraakmodel op: ongeveer 1,6 GB
 ## Van opname naar Claude
 1. Klik op **kies een bestand** en kies de opname. Zodra het uitschrijven klaar is, staat er een tekstbestand naast, bijvoorbeeld `2026-12-28 dijkstra.txt`. Sleep je een bestand in het venster, dan weet de app de map niet; klik dan op **Opslaan**.
 2. Verbeter je iets in de app, dan wordt het tekstbestand bijgewerkt. Verplaats je het bestand of pas je het zelf aan, dan blijft de app ervan af.
-3. **Kopieer voor Claude** zet titel, datum, soort, duur en de hele tekst op het klembord.
+3. **Kopieer voor Claude** zet titel, datum, duur en de hele tekst op het klembord.
 
 ## Hoe het werkt
 | Onderdeel | Keuze |
