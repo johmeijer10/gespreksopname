@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-STANDAARD = {"naam": "", "bewaardagen": 30, "microfoon": "", "woordenlijst": None, "taal": "nl"}
+STANDAARD = {"naam": "", "bewaardagen": 7, "microfoon": "", "woordenlijst": None, "taal": "nl"}
 
 
 def _schrijf(pad, data):

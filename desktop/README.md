@@ -36,7 +36,7 @@ Bij Fries zit een groot deel van de fouten in weggelaten "ja" en "oh ja". Het Fr
 
 ## Privacy
 - Gesprekken staan **onversleuteld** in `%LOCALAPPDATA%\Gespreksopname\gesprekken`. Laat BitLocker aanstaan.
-- Ze worden standaard na 30 dagen verwijderd (*Instellingen*).
+- Ze worden standaard na 7 dagen verwijderd (*Instellingen*).
 - Alleen de modellen komen van internet (huggingface.co).
 - Het tekstbestand staat in de map van de opname. Synchroniseert die map met OneDrive, dan gaat de tekst daarin mee. Het wordt niet automatisch verwijderd.
 - Wat je in Claude plakt, verlaat de laptop. Gebruik daarvoor een account dat kantoor heeft goedgekeurd.

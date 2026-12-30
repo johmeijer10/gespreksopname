@@ -84,6 +84,23 @@ def test_bewaartermijn(client, kern, tmp_path):
     assert {m["id"] for m in kern.opslag.alle()} == {vast, nieuw}
 
 
+def test_opruimen_gaat_door_als_de_app_open_blijft(client, kern, tmp_path):
+    oud, nieuw = voeg_toe(client, tmp_path), voeg_toe(client, tmp_path)
+    for i in (oud, nieuw):
+        wacht_op(kern, i)
+    assert kern.opslag.instellingen()["bewaardagen"] == 7
+    dag = 86400_000
+    kern.opslag.wijzig(oud, toegevoegd=int(time.time() * 1000) - 8 * dag)
+    kern.opslag.wijzig(nieuw, toegevoegd=int(time.time() * 1000) - 6 * dag)
+    kern._opgeruimd = 0
+    kern._wek.set()
+    for _ in range(60):
+        if len(kern.opslag.alle()) == 1:
+            break
+        time.sleep(0.05)
+    assert [m["id"] for m in kern.opslag.alle()] == [nieuw]
+
+
 def test_alleen_met_sleutel_en_eigen_adres(client):
     assert client.get("/api/status").status_code == 200
     assert client.get("/api/status", headers={"X-Sleutel": "fout"}).status_code == 403
