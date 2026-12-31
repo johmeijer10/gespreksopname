@@ -84,6 +84,23 @@ def test_bewaartermijn(client, kern, tmp_path):
     assert {m["id"] for m in kern.opslag.alle()} == {vast, nieuw}
 
 
+def test_opruimen_gaat_door_als_de_app_open_blijft(client, kern, tmp_path):
+    oud, nieuw = voeg_toe(client, tmp_path), voeg_toe(client, tmp_path)
+    for i in (oud, nieuw):
+        wacht_op(kern, i)
+    assert kern.opslag.instellingen()["bewaardagen"] == 7
+    dag = 86400_000
+    kern.opslag.wijzig(oud, toegevoegd=int(time.time() * 1000) - 8 * dag)
+    kern.opslag.wijzig(nieuw, toegevoegd=int(time.time() * 1000) - 6 * dag)
+    kern._opgeruimd = 0
+    kern._wek.set()
+    for _ in range(60):
+        if len(kern.opslag.alle()) == 1:
+            break
+        time.sleep(0.05)
+    assert [m["id"] for m in kern.opslag.alle()] == [nieuw]
+
+
 def test_alleen_met_sleutel_en_eigen_adres(client):
     assert client.get("/api/status").status_code == 200
     assert client.get("/api/status", headers={"X-Sleutel": "fout"}).status_code == 403
@@ -136,7 +153,7 @@ def venster(kern, tmp_path):
 
 def kies(c, kern, **v):
     k = c.post("/api/kies", json={}).json[0]
-    r = c.post("/api/bestand", data={"keuze": k["keuze"], "velden": json.dumps({"title": "dijkstra", "type": "schade", "consentAt": 1, **v})})
+    r = c.post("/api/bestand", data={"keuze": k["keuze"], "velden": json.dumps({"title": "dijkstra", "consentAt": 1, **v})})
     assert r.status_code == 200, r.json
     assert c.post("/api/bestand", data={"keuze": k["keuze"], "velden": '{"consentAt":1}'}).status_code == 400  # nummer werkt één keer
     wacht_op(kern, r.json["id"])
@@ -154,7 +171,7 @@ def test_tekstbestand_komt_naast_de_opname_en_blijft_actueel(venster, kern):
     pad = m / (g["tekstpad"].replace("\\", "/").rsplit("/", 1)[1])
     assert pad.exists() and pad.name.endswith(" dijkstra.txt")
     t = pad.read_text(encoding="utf-8-sig")
-    assert t.startswith("dijkstra\nDatum: ") and "Soort gesprek: Schade" in t and "[00:00:02] Spreker 2: Zin 2. Zin 3." in t
+    assert t.startswith("dijkstra\nDatum: ") and "Soort gesprek" not in t and "[00:00:02] Spreker 2: Zin 2. Zin 3." in t
     c.post(f"/api/gesprek/{g['id']}", json={"speakerNames": ["Johannes", "Klant"]})
     assert "Klant: Zin 2." in pad.read_text(encoding="utf-8-sig")
     assert c.get(f"/api/gesprek/{g['id']}/tekst").json["tekst"] == pad.read_text(encoding="utf-8-sig")

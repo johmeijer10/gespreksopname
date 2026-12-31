@@ -12,7 +12,7 @@ Bij het eerste gesprek haalt de app eenmalig het spraakmodel op: ongeveer 1,6 GB
 ## Van opname naar Claude
 1. Klik op **kies een bestand** en kies de opname. Zodra het uitschrijven klaar is, staat er een tekstbestand naast, bijvoorbeeld `2026-12-28 dijkstra.txt`. Sleep je een bestand in het venster, dan weet de app de map niet; klik dan op **Opslaan**.
 2. Verbeter je iets in de app, dan wordt het tekstbestand bijgewerkt. Verplaats je het bestand of pas je het zelf aan, dan blijft de app ervan af.
-3. **Kopieer voor Claude** zet titel, datum, soort, duur en de hele tekst op het klembord.
+3. **Kopieer voor Claude** zet titel, datum, duur en de hele tekst op het klembord.
 
 ## Hoe het werkt
 | Onderdeel | Keuze |
@@ -36,7 +36,7 @@ Bij Fries zit een groot deel van de fouten in weggelaten "ja" en "oh ja". Het Fr
 
 ## Privacy
 - Gesprekken staan **onversleuteld** in `%LOCALAPPDATA%\Gespreksopname\gesprekken`. Laat BitLocker aanstaan.
-- Ze worden standaard na 30 dagen verwijderd (*Instellingen*).
+- Ze worden standaard na 7 dagen verwijderd (*Instellingen*).
 - Alleen de modellen komen van internet (huggingface.co).
 - Het tekstbestand staat in de map van de opname. Synchroniseert die map met OneDrive, dan gaat de tekst daarin mee. Het wordt niet automatisch verwijderd.
 - Wat je in Claude plakt, verlaat de laptop. Gebruik daarvoor een account dat kantoor heeft goedgekeurd.

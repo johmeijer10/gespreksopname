@@ -1,4 +1,4 @@
-import { TYPES, copyText, speakerName, flagText } from '/js/export.js';
+import { copyText, speakerName, flagText } from '/js/export.js';
 import { DEFAULT_VOCAB, parseVocab, prepareLexicon, findMarks, replaceAll } from '/js/review.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -62,7 +62,7 @@ function toonStart() {
   <main class="start">
     <section class="opnemen">
       <button class="rond" id="opnemen">Opnemen</button>
-      <div class="rij">${keuze('taal', TALEN, inst.taal, 'Taal van het gesprek')}${keuze('soort', { schade: 'Schade', hypotheek: 'Hypotheek', algemeen: 'Algemeen' }, inst.soort, 'Soort gesprek')}</div>
+      <div class="rij">${keuze('taal', TALEN, inst.taal, 'Taal van het gesprek')}</div>
       <p class="stil" style="margin:0">Of sleep een bestaande opname hierheen, of <button class="link" id="kies">kies een bestand</button></p>
       <input type="file" id="bestand" multiple hidden accept="audio/*,video/mp4,.m4a,.mp3,.wav,.wma,.amr,.ogg,.opus,.flac,.aac,.webm,.3gp">
     </section>
@@ -84,10 +84,10 @@ function statusTekst(m) {
 let vorigeLijst = '';
 function toonLijst() {
   const q = zoek.trim().toLowerCase();
-  const rijen = S.gesprekken.filter((m) => !q || `${m.title} ${TYPES[m.type]?.label}`.toLowerCase().includes(q));
+  const rijen = S.gesprekken.filter((m) => !q || m.title.toLowerCase().includes(q));
   const html = rijen.map((m) => {
     const [t, k] = statusTekst(m);
-    return `<button class="gesprek" data-id="${m.id}"><b>${esc(m.title)}</b><span class="smal">${esc(TYPES[m.type]?.label)}</span><span>${dag(m.createdAt)}</span><span class="smal">${duur(m.durationMs)}</span><span class="${k || ''}">${t}</span></button>`;
+    return `<button class="gesprek" data-id="${m.id}"><b>${esc(m.title)}</b><span>${dag(m.createdAt)}</span><span class="smal">${duur(m.durationMs)}</span><span class="${k || ''}">${t}</span></button>`;
   }).join('') || `<p class="leeg stil">${q ? 'Geen gesprek gevonden.' : 'Nog geen gesprekken. Druk op Opnemen, of voeg een bestaande opname toe.'}</p>`;
   if (html === vorigeLijst) return;
   vorigeLijst = html;
@@ -110,7 +110,7 @@ function toonVoortgang() {
 
 // ---------- opnemen en toevoegen ----------
 async function vraagGegevens(kop, knop, vast = {}) {
-  const std = `${TYPES[inst.soort].label} ${new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}`;
+  const std = `Gesprek ${new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}`;
   const r = await vraag(`<h2>${esc(kop)}</h2>
     ${vast.meer ? '' : `<label>Waar gaat het gesprek over?<input type="text" name="title" id="v-titel" value="${esc(vast.title || '')}" placeholder="${esc(std)}" autofocus></label>`}
     <div class="veld"><span>Hoeveel mensen praten er?</span>${keuze('aantal', AANTAL, 2, 'Aantal sprekers')}<input type="hidden" name="aantal" value="2"><span class="uitleg">Tel jezelf mee. Hiermee kan de app stemmen beter uit elkaar houden.</span></div>
@@ -120,7 +120,7 @@ async function vraagGegevens(kop, knop, vast = {}) {
   if (!r) return null;
   const vocab = r.data.get('vocab').split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
   const eigen = parseVocab(woordenlijst()).terms.filter((t) => !standaardWoorden.has(t));
-  return { title: (r.data.get('title') || '').trim() || std, type: inst.soort, taal: inst.taal, aantal: Number(r.data.get('aantal')), vocab: vocab.join('\n'),
+  return { title: (r.data.get('title') || '').trim() || std, taal: inst.taal, aantal: Number(r.data.get('aantal')), vocab: vocab.join('\n'),
     hotwords: [...vocab, ...eigen].slice(0, 40), consentAt: Date.now() };
 }
 const standaardWoorden = new Set(parseVocab(DEFAULT_VOCAB).terms);
@@ -150,7 +150,7 @@ async function voegToe(bestanden) {
 function toonOpname() {
   scherm = 'opname'; golven = []; sluitPop();
   const m = S.gesprekken.find((x) => x.id === S.opname.id);
-  app.innerHTML = `<main class="loopt"><div><h1 style="font-size:28px">${esc(m?.title)}</h1><p class="stil" style="margin:6px 0 0">${esc(TYPES[m?.type]?.label)}, ${TALEN[m?.taal]}</p></div>
+  app.innerHTML = `<main class="loopt"><div><h1 style="font-size:28px">${esc(m?.title)}</h1><p class="stil" style="margin:6px 0 0">${TALEN[m?.taal] || ''}</p></div>
     <div class="klok" id="klok">00:00</div><canvas id="golf" aria-hidden="true"></canvas><p id="mic" role="status" style="margin:0;font-size:18px"></p>
     <div class="rij"><button class="knop" id="pauze">Pauze</button><button class="knop" id="markeer">Moment markeren</button><button class="knop hoofd" id="stop">Stoppen en uitschrijven</button></div></main>`;
   $('#pauze').onclick = probeer(async () => { await api('opname/pauze', {}); await ververs(); });
@@ -227,7 +227,7 @@ function toonGesprek() {
 }
 function toonMeta() {
   const n = G.status === 'klaar' ? open().length : 0;
-  $('#meta').innerHTML = `${esc(TYPES[G.type]?.label)}, ${TALEN[G.taal]}, ${dag(G.createdAt).toLowerCase()}, ${duur(G.durationMs)}. ${G.status === 'klaar' && alineas().length ? (n ? `<button class="link" id="volgende">Nog ${n} ${n === 1 ? 'plek' : 'plekken'} controleren</button>` : ((G.gecontroleerd || []).length ? 'Alles is gecontroleerd.' : 'Geen bedragen of data gevonden om te controleren.')) : ''}`;
+  $('#meta').innerHTML = `${TALEN[G.taal]}, ${dag(G.createdAt).toLowerCase()}, ${duur(G.durationMs)}. ${G.status === 'klaar' && alineas().length ? (n ? `<button class="link" id="volgende">Nog ${n} ${n === 1 ? 'plek' : 'plekken'} controleren</button>` : ((G.gecontroleerd || []).length ? 'Alles is gecontroleerd.' : 'Geen bedragen of data gevonden om te controleren.')) : ''}`;
   const map = (G.tekstpad || '').split(/[\\/]/);
   $('#plaats').textContent = { goed: `Opgeslagen als ${map.at(-1)} in ${map.at(-2)}.`, weg: 'Het tekstbestand is verplaatst of verwijderd. Verbeteringen komen er niet meer in; klik op Opslaan voor een nieuw bestand.',
     aangepast: 'Het tekstbestand is buiten de app aangepast en wordt niet meer bijgewerkt. Klik op Opslaan voor een nieuw bestand.', fout: 'Het tekstbestand opslaan lukte niet. Klik op Opslaan en kies zelf een map.' }[G.tekststaat] || '';
@@ -395,7 +395,7 @@ async function toonInstellingen() {
   inst = await api('instellingen');
   const r = await vraag(`<h2>Instellingen</h2>
     <label>Microfoon<select name="microfoon" id="i-mic"><option value="">Standaardmicrofoon van Windows</option>${inst.microfoons.map((m) => `<option ${m === inst.microfoon ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
-    <label>Gesprekken automatisch verwijderen<select name="bewaardagen" id="i-dagen">${[[14, 'Na 14 dagen'], [30, 'Na 30 dagen'], [60, 'Na 60 dagen'], [90, 'Na 90 dagen'], [0, 'Nooit']].map(([d, t]) => `<option value="${d}" ${d === inst.bewaardagen ? 'selected' : ''}>${t}</option>`).join('')}</select><span class="uitleg">Gerekend vanaf het moment van opnemen of toevoegen.</span></label>
+    <label>Gesprekken automatisch verwijderen<select name="bewaardagen" id="i-dagen">${[[7, 'Na 7 dagen'], [14, 'Na 14 dagen'], [30, 'Na 30 dagen'], [60, 'Na 60 dagen'], [90, 'Na 90 dagen'], [0, 'Nooit']].map(([d, t]) => `<option value="${d}" ${d === inst.bewaardagen ? 'selected' : ''}>${t}</option>`).join('')}</select><span class="uitleg">Gerekend vanaf het moment van opnemen of toevoegen.</span></label>
     <label>Woordenlijst<textarea name="woordenlijst" id="i-woorden" rows="7" spellcheck="false">${esc(woordenlijst())}</textarea><span class="uitleg">Eén naam of vakterm per regel. Vaak verkeerd verstaan? Schrijf dan bijvoorbeeld: Tresoar = het resort</span></label>
     <p class="uitleg">Alles staat op deze laptop, onversleuteld, in ${esc(inst.map)}. Laat BitLocker aanstaan. Tekstbestanden naast je opnames blijven staan, ook na het automatisch verwijderen. Versie ${esc(S.versie)}.</p>
     <div class="onder"><button class="knop" value="nee" formnovalidate>Annuleren</button><button class="knop hoofd" value="ja">Opslaan</button></div>`, true);

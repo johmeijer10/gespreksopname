@@ -31,7 +31,7 @@ class Kern:
                 self._rond_af(m["id"])
             elif m["status"] == "bezig":
                 self.opslag.wijzig(m["id"], status="wacht")
-        self.opslag.ruim_op()
+        self._ruim_op()
         self._draad = threading.Thread(target=self._werk, daemon=True)
         self._draad.start()
         self._wek.set()
@@ -128,6 +128,13 @@ class Kern:
         return self.ververs_tekst(id_)
 
     # ---------- wachtrij ----------
+    def _ruim_op(self):
+        self._opgeruimd = time.time()
+        try:
+            self.opslag.ruim_op()
+        except OSError:  # bestand nog in gebruik; volgend uur opnieuw
+            traceback.print_exc()
+
     def _annuleer_en_wacht(self, id_):
         if self.bezig and self.bezig["id"] == id_:
             self._annuleer.add(id_)
@@ -137,6 +144,8 @@ class Kern:
 
     def _werk(self):
         while not self._stop.is_set():
+            if time.time() - self._opgeruimd > 3600:  # ook als de app dagen openstaat
+                self._ruim_op()
             wacht = [m for m in self.opslag.alle() if m["status"] == "wacht"]
             if not wacht or self.opname:  # tijdens een opname krijgt de microfoon alle ruimte
                 self._wek.wait(2)

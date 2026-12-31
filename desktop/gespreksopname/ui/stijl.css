@@ -34,7 +34,7 @@ main { width: 100%; margin: 0 auto; padding: 24px 24px 48px; }
 .lijstkop h1 { font-size: 24px; }
 input[type=text], input[type=search], input[type=url], select, textarea { width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid #8f959f; border-radius: 10px; background: var(--bg); }
 .lijstkop input { width: 220px; }
-.gesprek { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 100px 150px 70px 130px; gap: 24px; align-items: center; padding: 16px 0; border: 0; border-top: 1px solid var(--lijn); background: none; text-align: left; color: var(--stil); }
+.gesprek { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 150px 70px 130px; gap: 24px; align-items: center; padding: 16px 0; border: 0; border-top: 1px solid var(--lijn); background: none; text-align: left; color: var(--stil); }
 .gesprek b { font-size: 18px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .gesprek:hover b { text-decoration: underline; }
 .gesprek span:last-child { text-align: right; font-weight: 600; }
