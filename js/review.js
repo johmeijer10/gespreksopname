@@ -112,6 +112,15 @@ export function parseVocab(text) {
   return { terms, fixes };
 }
 
+const defaultTerms = new Set(parseVocab(DEFAULT_VOCAB).terms);
+/**
+ * Woorden waar de spraakherkenning van de Windows-app extra op let: eerst die van het gesprek zelf,
+ * dan wat de gebruiker aan de woordenlijst heeft toegevoegd. De standaardlijst is daarvoor te lang.
+ */
+export function hotwords(vocabText, extra = []) {
+  return [...extra, ...parseVocab(vocabText).terms.filter((t) => !defaultTerms.has(t))].slice(0, 40);
+}
+
 // ---------- markeren ----------
 const MONTHS = 'januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|jan|feb|mrt|apr|jun|jul|aug|sep|sept|okt|nov|dec|jannewaris|febrewaris|maaie|juny|july|septimber|novimber|desimber';
 const NUMWORD = '(?:een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf|twintig|dertig|veertig|vijftig|zestig|zeventig|tachtig|negentig|honderd|anderhalf|half|ien|twa|trije|fjouwer|fiif|seis|sân|njoggen|tsien|alve|tolve|tweintich|tritich|fjirtich|fyftich|sechstich|santich|tachtich|njoggentich|hûndert)';

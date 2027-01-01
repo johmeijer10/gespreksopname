@@ -19,8 +19,9 @@ VELDEN = {"title", "participants", "vocab", "speakerNames", "transcript", "bewar
 START = {"title", "taal", "aantal", "participants", "vocab", "hotwords", "consentAt", "createdAt", "employee"}
 
 
-def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
+def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None, kies_map=None):
     gekozen = {}  # nummer -> pad; het venster krijgt alleen nummers, zodat het geen willekeurige bestanden kan opvragen
+    mappen = {}  # hetzelfde voor de map om te bewaken
     app = Flask(__name__, static_folder=None)
     app.config["SLEUTEL"] = sleutel or secrets.token_urlsafe(24)
 
@@ -67,7 +68,7 @@ def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
     def status():
         o = kern.opname
         return jsonify(
-            versie=__version__, kiezer=kies_audio is not None, bezig=kern.bezig, download=kern.modellen.bezig,
+            versie=__version__, kiezer=kies_audio is not None, mapkiezer=kies_map is not None, bewaken=kern.bewaker.status(), bezig=kern.bezig, download=kern.modellen.bezig,
             modellen={n: kern.modellen.aanwezig(n) for n in ("nl", "fy")},
             opname=o and {"id": kern.opname_id, "sec": round(o.seconden, 1), "niveau": o.niveau, "pauze": o.gepauzeerd,
                           "stil": round(geluid.time.time() - o.stil_sinds), "fout": o.fout or (None if o.leeft() else "De microfoon is weggevallen. Stop de opname; wat er is, blijft bewaard.")},
@@ -79,6 +80,32 @@ def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
         if request.method == "POST":
             kern.opslag.zet_instellingen(request.get_json())
         return jsonify({**kern.opslag.instellingen(), "microfoons": geluid.microfoons(), "map": str(kern.opslag.basis)})
+
+    @app.post("/api/bewaken")
+    def bewaken():
+        v = request.get_json()
+        nr = v.get("keuze")
+        if nr and nr not in mappen:
+            raise ValueError("Kies de map opnieuw.")
+        kern.bewaker.zet(v.get("aan") is True, mappen[nr] if nr else None, v.get("bevestigd") is True)
+        mappen.clear()
+        return jsonify(kern.bewaker.status())
+
+    @app.post("/api/bewaken/kies")
+    def kies_bewaakte_map():
+        if kies_map is None:
+            raise RuntimeError("Een map kiezen kan alleen in het venster van de app.")
+        pad = kies_map()
+        if not pad:
+            return jsonify(keuze=None)
+        nr = secrets.token_hex(8)
+        mappen[nr] = str(Path(pad))
+        return jsonify(keuze=nr, map=mappen[nr])
+
+    @app.post("/api/bewaken/gelezen")
+    def melding_gelezen():
+        kern.bewaker.gelezen()
+        return jsonify(kern.bewaker.status())
 
     @app.post("/api/opname/<wat>")
     def opname(wat):
@@ -124,6 +151,7 @@ def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
             pad = gekozen.pop(request.form["keuze"], None)
             if pad is None:
                 raise ValueError("Kies het bestand opnieuw.")
+            kern.bewaker.ken(pad)  # staat het in de bewaakte map, dan niet nog eens vanzelf
             return lees_in(pad, bronmap=str(pad.parent), **v)
         f = request.files["bestand"]
         fd, pad = tempfile.mkstemp(suffix=Path(f.filename or "").suffix[:8], dir=kern.opslag.basis)
@@ -181,6 +209,7 @@ def maak_app(kern, sleutel=None, bewaar_als=None, kies_audio=None):
         pad = str(pad) if str(pad).lower().endswith(ext) else f"{pad}{ext}"
         if wat == "audio":
             Path(pad).write_bytes(kern.opslag.audio(id_).read_bytes())
+            kern.bewaker.ken(pad)
         else:
             kern.opslag.wijzig(id_, **tekst.bewaar_als(m, pad))
         return jsonify(pad=pad)

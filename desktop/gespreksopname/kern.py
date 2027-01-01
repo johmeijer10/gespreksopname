@@ -4,6 +4,7 @@ import time
 import traceback
 
 from . import geluid
+from .bewaker import Bewaker, Opslagfout
 from .herkennen import Herkenner, hernummer, maak_alineas, sprekers_uit_kanalen
 from .modellen import Modellen
 from .opslag import Opslag
@@ -15,7 +16,7 @@ class Gestopt(Exception):
 
 
 class Kern:
-    def __init__(self, basis, modelmap=None):
+    def __init__(self, basis, modelmap=None, peil=None):
         self.opslag = Opslag(basis)
         self.modellen = Modellen(modelmap or self.opslag.basis / "modellen")
         self.herkenner = Herkenner(self.modellen)
@@ -31,7 +32,13 @@ class Kern:
                 self._rond_af(m["id"])
             elif m["status"] == "bezig":
                 self.opslag.wijzig(m["id"], status="wacht")
+            elif m["status"] == "nieuw" and m.get("bewaakt"):  # half toegevoegd; de bewaker pakt het bestand opnieuw op
+                try:
+                    self.opslag.verwijder(m["id"])
+                except OSError:
+                    traceback.print_exc()
         self._ruim_op()
+        self.bewaker = Bewaker(self, peil)
         self._draad = threading.Thread(target=self._werk, daemon=True)
         self._draad.start()
         self._wek.set()
@@ -77,9 +84,18 @@ class Kern:
     def voeg_toe(self, pad, **velden):
         mono, stereo = geluid.lees(pad)
         extra = {"kanalen": sprekers_uit_kanalen(stereo)} if stereo is not None else {}
-        m = self.opslag.nieuw(status="nieuw", durationMs=int(len(mono) / geluid.SR * 1000), golf=geluid.golfvorm(mono), **extra, **velden)
-        geluid.schrijf_wav(self.opslag.audio(m["id"]), mono)
-        m = self.opslag.wijzig(m["id"], status="wacht")
+        m = None
+        try:
+            m = self.opslag.nieuw(status="nieuw", durationMs=int(len(mono) / geluid.SR * 1000), golf=geluid.golfvorm(mono), **extra, **velden)
+            geluid.schrijf_wav(self.opslag.audio(m["id"]), mono)
+            m = self.opslag.wijzig(m["id"], status="wacht")
+        except OSError as e:
+            if m:
+                try:
+                    self.opslag.verwijder(m["id"])
+                except OSError:
+                    traceback.print_exc()
+            raise Opslagfout(f"Opslaan lukt niet: {e.strerror or e}") from e
         self._wek.set()
         return m
 
@@ -151,7 +167,8 @@ class Kern:
                 self._wek.wait(2)
                 self._wek.clear()
                 continue
-            m = wacht[-1]
+            # Wat iemand zelf toevoegt of opneemt, gaat voor op de bewaakte map.
+            m = ([x for x in wacht if not x.get("bewaakt")] or wacht)[-1]
             geluid.houd_wakker(True)
             self.bezig = {"id": m["id"], "deel": 0, "stap": "Voorbereiden", "rest": None}
             try:
@@ -215,4 +232,5 @@ class Kern:
             self.stop_opname()
         self._stop.set()
         self._wek.set()
+        self.bewaker.sluit()
         self._draad.join(timeout=3)
