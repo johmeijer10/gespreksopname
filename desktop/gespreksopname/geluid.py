@@ -8,6 +8,8 @@ import time
 import numpy as np
 
 SR = 16000
+# Dezelfde soorten als in het venster om een bestand te kiezen (__main__.py).
+SOORTEN = {".mp3", ".wav", ".m4a", ".wma", ".amr", ".ogg", ".opus", ".flac", ".aac", ".webm", ".mp4", ".3gp"}
 
 
 def lees(pad):

@@ -1,5 +1,5 @@
 import { copyText, speakerName, flagText } from '/js/export.js';
-import { DEFAULT_VOCAB, parseVocab, prepareLexicon, findMarks, replaceAll } from '/js/review.js';
+import { DEFAULT_VOCAB, hotwords, prepareLexicon, findMarks, replaceAll } from '/js/review.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -40,6 +40,7 @@ function dag(t) {
   if (d.toDateString() === g.toDateString()) return `Gisteren ${tijd}`;
   return d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', ...(d.getFullYear() !== nu.getFullYear() && { year: 'numeric' }) });
 }
+const mapnaam = (pad) => pad.split(/[\\/]/).filter(Boolean).at(-1) || pad;
 const woordenlijst = () => inst.woordenlijst ?? DEFAULT_VOCAB;
 
 function vraag(html, breed) {
@@ -66,14 +67,14 @@ function toonStart() {
       <p class="stil" style="margin:0">Of sleep een bestaande opname hierheen, of <button class="link" id="kies">kies een bestand</button></p>
       <input type="file" id="bestand" multiple hidden accept="audio/*,video/mp4,.m4a,.mp3,.wav,.wma,.amr,.ogg,.opus,.flac,.aac,.webm,.3gp">
     </section>
-    <section><div class="lijstkop"><h1>Gesprekken</h1><input type="search" id="zoek" aria-label="Zoeken in gesprekken" placeholder="Zoeken" value="${esc(zoek)}"></div><div id="voortgang"></div><div id="lijst"></div></section>
+    <section><div class="lijstkop"><h1>Gesprekken</h1><input type="search" id="zoek" aria-label="Zoeken in gesprekken" placeholder="Zoeken" value="${esc(zoek)}"></div><div id="bewaking"></div><div id="voortgang"></div><div id="lijst"></div></section>
   </main>`;
   $('#opnemen').onclick = probeer(startOpname);
   $('#inst').onclick = probeer(toonInstellingen);
   $('#kies').onclick = probeer(async () => (S.kiezer ? voegToe(await api('kies', {})) : $('#bestand').click()));
   $('#bestand').onchange = probeer(async (e) => { const f = [...e.target.files]; e.target.value = ''; await voegToe(f); });
   $('#zoek').oninput = (e) => { zoek = e.target.value; toonLijst(); };
-  vorigeLijst = ''; toonLijst(); toonVoortgang();
+  vorigeLijst = ''; toonLijst(); toonVoortgang(); toonBewaking();
 }
 
 function statusTekst(m) {
@@ -108,6 +109,17 @@ function toonVoortgang() {
   if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; }
 }
 
+function toonBewaking() {
+  const el = $('#bewaking'); if (!el) return;
+  const b = S.bewaken, n = b.onleesbaar.length;
+  const h = (b.aan ? `<p class="stil">Nieuwe opnames in de map <b title="${esc(b.map)}">${esc(mapnaam(b.map))}</b> worden vanzelf uitgeschreven.</p>` : '')
+    + (b.probleem ? `<p class="fout">${esc(b.probleem)}</p>` : '')
+    + (n ? `<p><span class="fout">Niet te lezen als opname: ${esc(b.onleesbaar.join(', '))}.</span> <button class="link" id="gelezen">Melding weg</button></p>` : '');
+  if (el.dataset.h === h) return;
+  el.dataset.h = h; el.innerHTML = h;
+  if (n) $('#gelezen').onclick = probeer(async () => { S.bewaken = await api('bewaken/gelezen', {}); toonBewaking(); });
+}
+
 // ---------- opnemen en toevoegen ----------
 async function vraagGegevens(kop, knop, vast = {}) {
   const std = `Gesprek ${new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}`;
@@ -119,11 +131,9 @@ async function vraagGegevens(kop, knop, vast = {}) {
     <div class="onder"><button class="knop" value="nee" formnovalidate>Annuleren</button><button class="knop hoofd" value="ja">${esc(knop)}</button></div>`);
   if (!r) return null;
   const vocab = r.data.get('vocab').split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
-  const eigen = parseVocab(woordenlijst()).terms.filter((t) => !standaardWoorden.has(t));
   return { title: (r.data.get('title') || '').trim() || std, taal: inst.taal, aantal: Number(r.data.get('aantal')), vocab: vocab.join('\n'),
-    hotwords: [...vocab, ...eigen].slice(0, 40), consentAt: Date.now() };
+    hotwords: hotwords(woordenlijst(), vocab), consentAt: Date.now() };
 }
-const standaardWoorden = new Set(parseVocab(DEFAULT_VOCAB).terms);
 
 async function startOpname() {
   const v = await vraagGegevens('Voor je begint', 'Start opname');
@@ -393,15 +403,40 @@ async function bewaarAls(wat) {
 // ---------- instellingen ----------
 async function toonInstellingen() {
   inst = await api('instellingen');
-  const r = await vraag(`<h2>Instellingen</h2>
+  const b = S.bewaken; let keus = null;
+  const antwoord = vraag(`<h2>Instellingen</h2>
     <label>Microfoon<select name="microfoon" id="i-mic"><option value="">Standaardmicrofoon van Windows</option>${inst.microfoons.map((m) => `<option ${m === inst.microfoon ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
     <label>Gesprekken automatisch verwijderen<select name="bewaardagen" id="i-dagen">${[[7, 'Na 7 dagen'], [14, 'Na 14 dagen'], [30, 'Na 30 dagen'], [60, 'Na 60 dagen'], [90, 'Na 90 dagen'], [0, 'Nooit']].map(([d, t]) => `<option value="${d}" ${d === inst.bewaardagen ? 'selected' : ''}>${t}</option>`).join('')}</select><span class="uitleg">Gerekend vanaf het moment van opnemen of toevoegen.</span></label>
     <label>Woordenlijst<textarea name="woordenlijst" id="i-woorden" rows="7" spellcheck="false">${esc(woordenlijst())}</textarea><span class="uitleg">Eén naam of vakterm per regel. Vaak verkeerd verstaan? Schrijf dan bijvoorbeeld: Tresoar = het resort</span></label>
+    <fieldset><legend>Map in de gaten houden</legend>
+      <label class="vink"><input type="checkbox" id="i-bewaak" ${b.aan ? 'checked' : ''}><span>Nieuwe opnames in een map vanzelf uitschrijven</span></label>
+      <div id="i-bewaakdeel">
+        <div class="maprij"><button type="button" class="knop" id="i-kiesmap" ${S.mapkiezer ? '' : 'disabled'}>Kies een map</button><span id="i-map"></span></div>
+        <label class="vink" id="i-okrij"><input type="checkbox" id="i-ok"><span>Iedereen in deze opnames weet dat er wordt opgenomen en vindt dat goed.</span></label>
+        <span class="uitleg">Wat er al in de map staat, wordt overgeslagen. De tekst komt naast de opname. De app moet openstaan. Kies liever een aparte map dan Downloads.</span>
+      </div></fieldset>
     <p class="uitleg">Alles staat op deze laptop, onversleuteld, in ${esc(inst.map)}. Laat BitLocker aanstaan. Tekstbestanden naast je opnames blijven staan, ook na het automatisch verwijderen. Versie ${esc(S.versie)}.</p>
     <div class="onder"><button class="knop" value="nee" formnovalidate>Annuleren</button><button class="knop hoofd" value="ja">Opslaan</button></div>`, true);
+  const aan = $('#i-bewaak'), ok = $('#i-ok');
+  const werkBij = () => {
+    const map = keus?.map || b.map;
+    $('#i-bewaakdeel').hidden = !aan.checked;
+    $('#i-map').textContent = map || (S.mapkiezer ? 'Nog geen map gekozen' : 'Een map kiezen kan alleen in het venster van de app.');
+    $('#i-okrij').hidden = !(ok.required = aan.checked && (!b.aan || map !== b.map));
+    aan.setCustomValidity(aan.checked && !map ? 'Kies eerst een map.' : '');
+  };
+  aan.onchange = werkBij;
+  $('#i-kiesmap').onclick = probeer(async (e) => {
+    const knop = e.currentTarget; knop.disabled = true;
+    try { const k = await api('bewaken/kies', {}); if (k.keuze) { keus = k; ok.checked = false; } } finally { knop.disabled = false; }
+    if (aan.isConnected) werkBij();
+  });
+  werkBij();
+  const r = await antwoord;
   if (!r) return;
   const d = r.data, w = d.get('woordenlijst').replace(/\r\n/g, '\n'), dagen = Number(d.get('bewaardagen'));
-  inst = await api('instellingen', { microfoon: d.get('microfoon'), bewaardagen: dagen, woordenlijst: w === DEFAULT_VOCAB ? null : w });
+  inst = await api('instellingen', { microfoon: d.get('microfoon'), bewaardagen: dagen, woordenlijst: w === DEFAULT_VOCAB ? null : w, hotwords: hotwords(w) });
+  if (aan.checked !== b.aan || keus) { S.bewaken = await api('bewaken', { aan: aan.checked, keuze: keus?.keuze, bevestigd: ok.checked }); toonBewaking(); }
   meld('Instellingen opgeslagen.');
 }
 
@@ -445,7 +480,7 @@ async function ververs() {
   if (S.opname && scherm !== 'opname' && !dlg.open) toonOpname();
   else if (!S.opname && scherm === 'opname') toonStart();
   if (scherm === 'opname') werkOpnameBij();
-  if (scherm === 'start') { toonLijst(); toonVoortgang(); }
+  if (scherm === 'start') { toonLijst(); toonVoortgang(); toonBewaking(); }
   if (scherm === 'gesprek' && G && G.status !== 'klaar') {
     toonVoortgang();
     const oud = G.status, n = alineas().length, id = G.id, nieuw = await api(`gesprek/${id}`);
@@ -461,6 +496,9 @@ async function lus() {
 }
 (async () => {
   try { [S, inst] = [await api('status'), await api('instellingen')]; } catch (e) { app.innerHTML = `<main><p class="fout">${esc(e.message)}</p></main>`; return; }
+  // De server gebruikt deze woorden voor opnames uit de bewaakte map. Na een update kunnen ze anders zijn.
+  const hw = hotwords(woordenlijst());
+  if (String(hw) !== String(inst.hotwords)) api('instellingen', { hotwords: hw }).catch(console.error);
   if (S.opname) toonOpname(); else toonStart();
   lus();
 })();

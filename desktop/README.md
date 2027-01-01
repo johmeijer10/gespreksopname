@@ -14,6 +14,22 @@ Bij het eerste gesprek haalt de app eenmalig het spraakmodel op: ongeveer 1,6 GB
 2. Verbeter je iets in de app, dan wordt het tekstbestand bijgewerkt. Verplaats je het bestand of pas je het zelf aan, dan blijft de app ervan af.
 3. **Kopieer voor Claude** zet titel, datum, duur en de hele tekst op het klembord.
 
+## Een map in de gaten houden
+Zet je nieuwe opnames steeds in dezelfde map, dan kan de app ze vanzelf uitschrijven.
+
+1. Open **Instellingen** en vink **Nieuwe opnames in een map vanzelf uitschrijven** aan.
+2. Klik op **Kies een map**, bevestig dat iedereen in deze opnames weet dat er wordt opgenomen, en klik op **Opslaan**.
+3. Zet een opname in de map. Het uitschrijven begint als het bestand compleet is, na ongeveer tien seconden. Het tekstbestand komt ernaast.
+
+Goed om te weten:
+- **Kies een aparte map, niet Downloads.** De app schrijft elk nieuw geluidsbestand in de map uit, dus ook muziek of een privéopname.
+- Wat al in de map stond bij het aanzetten, wordt overgeslagen. Submappen tellen niet mee.
+- De app moet openstaan. Wat binnenkomt terwijl hij dicht is, volgt bij de volgende start.
+- De app gebruikt de taal die op het startscherm gekozen is en gaat uit van twee sprekers. Klopt dat niet, kies dan bij het gesprek **Meer → Opnieuw uitschrijven**.
+- Elke opname komt één keer aan de beurt, ook als je het gesprek in de app verwijdert of het bestand hernoemt. Komt er een opname met dezelfde naam maar een andere grootte, dan telt die als nieuw.
+- De opname zelf wordt nooit verplaatst, gewijzigd of verwijderd.
+- Is de map even weg of is een bestand niet te lezen, dan staat dat op het startscherm. Is de map terug, dan gaat de app vanzelf verder.
+
 ## Hoe het werkt
 | Onderdeel | Keuze |
 |---|---|
@@ -39,6 +55,8 @@ Bij Fries zit een groot deel van de fouten in weggelaten "ja" en "oh ja". Het Fr
 - Ze worden standaard na 7 dagen verwijderd (*Instellingen*).
 - Alleen de modellen komen van internet (huggingface.co).
 - Het tekstbestand staat in de map van de opname. Synchroniseert die map met OneDrive, dan gaat de tekst daarin mee. Het wordt niet automatisch verwijderd.
+- Dat geldt ook voor een bewaakte map: staat die in OneDrive, dan gaan **alle** opnames en teksten daaruit vanzelf naar de cloud en naar iedereen met wie de map gedeeld is. Kies een map buiten OneDrive als dat niet mag.
+- Van bestanden in de bewaakte map onthoudt de app grootte, tijd en een code van de naam (`bewaking.json`), niet de naam zelf. Alleen een onleesbaar bestand staat er met naam in, tot je de melding wegklikt.
 - Wat je in Claude plakt, verlaat de laptop. Gebruik daarvoor een account dat kantoor heeft goedgekeurd.
 - Verwijder je de app, dan blijven de gesprekken staan. Verwijder die eerst in de app.
 
@@ -48,4 +66,6 @@ pip install -r requirements.txt -r requirements-bouw.txt
 python -m pytest tests
 python gespreksopname/__main__.py --zonder-venster
 ```
+Zonder venster kun je geen map kiezen om te bewaken.
+
 `tests/voorbeeld-nl.flac` is een fragment uit [FLEURS](https://huggingface.co/datasets/google/fleurs) van Google (CC BY 4.0), met toegevoegde ruis.

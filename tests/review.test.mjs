@@ -1,7 +1,7 @@
 // Tests voor woordenlijst en markeringen. Alle namen en bedragen zijn verzonnen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVocab, prepareLexicon, findMarks, replaceAll, DEFAULT_VOCAB } from '../js/review.js';
+import { parseVocab, prepareLexicon, findMarks, replaceAll, hotwords, DEFAULT_VOCAB } from '../js/review.js';
 
 const lex = prepareLexicon(`${DEFAULT_VOCAB}\nTresoar = het resort, de resort`, ['Piet Testklant']);
 const kinds = (t) => findMarks(t, lex).map((m) => `${m.kind}:${m.text}${m.suggestion ? `>${m.suggestion}` : ''}`);
@@ -41,4 +41,10 @@ test('vervang overal: hele woorden, hoofdletterongevoelig, en gemarkeerd als gec
 test('Friese bedragen, percentages en data worden ook gemarkeerd', () => {
   const l = findMarks('It kostet trijehûndert euro, fjouwer prosint op 8 desimber.', prepareLexicon(''));
   assert.deepEqual(l.map((k) => k.kind), ['bedrag', 'percentage', 'datum']);
+});
+
+test('extra woorden voor de herkenning: eerst die van het gesprek, dan eigen woorden, zonder de standaardlijst', () => {
+  assert.deepEqual(hotwords(DEFAULT_VOCAB), []);
+  assert.deepEqual(hotwords(`${DEFAULT_VOCAB}\nTestwoord = tekstwoord\nProefstra, NHG`, ['Testklant']), ['Testklant', 'Testwoord', 'Proefstra', 'NHG']);
+  assert.equal(hotwords(Array.from({ length: 60 }, (_, i) => `Woord${i}`).join('\n'), ['Eerst']).length, 40);
 });

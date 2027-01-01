@@ -79,6 +79,11 @@ dialog p { margin: 0; }
 .uitleg { font-weight: 400; color: var(--stil); font-size: 15px; }
 label.vink { display: flex; gap: 12px; align-items: flex-start; font-weight: 400; }
 .vink input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--rood); }
+fieldset { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0 0 6px; font-weight: 600; }
+#i-bewaakdeel { display: grid; gap: 12px; padding-left: 34px; }
+.maprij { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+#bewaking p { margin: 0 0 12px; font-size: 15px; overflow-wrap: anywhere; }
 .onder { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 #pop { position: fixed; z-index: 5; width: 280px; background: var(--bg); border: 1px solid var(--lijn); border-radius: 14px; padding: 8px; box-shadow: 0 10px 30px rgb(0 0 0 / .18); display: grid; gap: 2px; }
 #pop button:not(.hoofd) { min-height: 44px; border: 0; background: none; border-radius: 8px; text-align: left; padding: 0 12px; font-weight: 600; }
